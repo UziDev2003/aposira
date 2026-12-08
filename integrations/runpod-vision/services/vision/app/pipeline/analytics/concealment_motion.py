@@ -17,7 +17,10 @@ class HandTransfer:
     contact_at: float = 0.0
     contact_confidence: float = 0.0
     contact_samples: int = 0
+    last_contact: tuple[float, float] | None = None
+    last_contact_at: float = 0.0
     occluded: bool = False
+    visibility_dropped: bool = False
     withdrawn: bool = False
 
 
@@ -104,16 +107,23 @@ class ConcealmentMotion:
                                 state.target = "bag"
                             state.contact_samples += 1
                             state.contact_confidence = max(state.contact_confidence, visibility)
+                            state.last_contact = wrist
+                            state.last_contact_at = ts
                     elif state.target:
                         # A quick tuck can end with the hand emerging while
                         # the item stays hidden. Preserve that evidence until
                         # confirmation unless the hand returns to a shelf.
-                        if (shelf or not state.occluded or state.contact_samples < 2):
+                        if state.last_contact is not None and ts - state.last_contact_at <= 0.45:
+                            jump = hypot(x - state.last_contact[0], y - state.last_contact[1])
+                            state.visibility_dropped |= (jump > torso * 0.65
+                                                        and visibility <= state.contact_confidence - 0.15)
+                        if shelf or not (state.occluded or state.visibility_dropped) or state.contact_samples < 2:
                             self._hands.pop(key, None)
                             continue
                         state.withdrawn = True
                 if state and state.target and ts - state.contact_at >= 0.65:
-                    if state.contact_samples >= 3 or (state.occluded and state.contact_samples >= 2):
+                    if state.contact_samples >= 3 or ((state.occluded or state.visibility_dropped)
+                                                     and state.contact_samples >= 2):
                         self._hands.pop(key, None)
                         hits.append((track, state, wrist_id))
         return hits

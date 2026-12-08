@@ -1156,7 +1156,8 @@ class SuspiciousActivityDetector:
                         evidence={"evidence_type": "shelf_to_body_motion", "target": transfer.target,
                                   "item_visually_tracked": False, "hand": "left" if wrist_id == 9 else "right",
                                   "shelf_observations": transfer.samples, "contact_observations": transfer.contact_samples,
-                                  "hand_occluded": transfer.occluded, "hand_returned_to_view": transfer.withdrawn,
+                                  "hand_occluded": transfer.occluded, "wrist_visibility_dropped": transfer.visibility_dropped,
+                                  "hand_returned_to_view": transfer.withdrawn,
                                   "requires_review": True},
                         rule_violations=["possible_concealment:observed_shelf_to_pocket_or_bag_motion"],
                     ))
