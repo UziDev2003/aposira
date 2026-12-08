@@ -39,14 +39,14 @@ class CameraBusy(RuntimeError):
     """The requested camera already has a processing job."""
 
 
-def load_zones_from_db(session, organization_id: str, branch_id: str) -> List[Any]:
+def load_zones_from_db(session, organization_id: str, branch_id: str, camera_id: str) -> List[Any]:
     """Build the pipeline `Zone` objects from the database rows."""
     from app.pipeline.analytics.zone_analytics import Zone
 
     from app.db import list_zones
 
     zones: List[Any] = []
-    for row in list_zones(session, organization_id, branch_id):
+    for row in list_zones(session, organization_id, branch_id, camera_id):
         if not row.enabled:
             continue
         polygon = [(int(point[0]), int(point[1])) for point in (row.polygon or [])]
@@ -91,6 +91,7 @@ def build_pipeline(zones: List[Any], options: Dict[str, Any], event_store: Any):
     from app.pipeline.analytics.zone_analytics import ZoneAnalytics
 
     settings = get_settings()
+    device = options.get("device") or settings.vision_device
     detector = YOLODetector(
         model_size=options.get("model_size") or settings.vision_model_size,
         confidence_threshold=(
@@ -98,7 +99,7 @@ def build_pipeline(zones: List[Any], options: Dict[str, Any], event_store: Any):
             if options.get("confidence") is not None
             else settings.vision_confidence
         ),
-        device=options.get("device") or settings.vision_device,
+        device=device,
         model_path=settings.vision_model_path,
     )
     tracker = ByteTracker(track_thresh=0.5, track_buffer=30)
@@ -138,6 +139,17 @@ def build_pipeline(zones: List[Any], options: Dict[str, Any], event_store: Any):
     except Exception as exc:
         logger.info("Suspicious-activity detection unavailable: %s", exc)
 
+    retail_pose = None
+    pose_error = None
+    if options.get("calibrated_shelf") and sus_detector and sus_detector.concealment.config.enabled:
+        try:
+            from app.pipeline.detector.retail_pose import RetailPose
+
+            retail_pose = RetailPose(device, os.getenv("VISION_POSE_WEIGHTS_DIR") or None)
+        except Exception as exc:
+            logger.warning("Could not initialize the concealment pose model: %s", exc)
+            pose_error = "The hand-motion model could not load. Visible-item detection remains available."
+
     return {
         "detector": detector,
         "tracker": tracker,
@@ -148,6 +160,8 @@ def build_pipeline(zones: List[Any], options: Dict[str, Any], event_store: Any):
         "pose_analyzer": pose_analyzer,
         "multi_cam": multi_cam,
         "sus_detector": sus_detector,
+        "retail_pose": retail_pose,
+        "pose_error": pose_error,
     }
 
 
@@ -159,13 +173,13 @@ class VisionWorker:
         self._active: dict[tuple[str, str, str], str] = {}
         self._threads: Dict[str, threading.Thread] = {}
         self._stops: dict[str, threading.Event] = {}
-        self._previews: OrderedDict[str, tuple[int, bytes]] = OrderedDict()
+        self._previews: OrderedDict[str, tuple[int, bytes, int, int]] = OrderedDict()
 
     @staticmethod
     def _key(organization_id: str, branch_id: str, camera_id: str) -> tuple[str, str, str]:
         return organization_id, branch_id, camera_id
 
-    def preview(self, run_id: str) -> tuple[int, bytes] | None:
+    def preview(self, run_id: str) -> tuple[int, bytes, int, int] | None:
         with self._lock:
             return self._previews.get(run_id)
 
@@ -270,7 +284,8 @@ class VisionWorker:
 
                 live_capture = LatestCapture(cv2, source, stop, publish_live)
 
-            zones = load_zones_from_db(session, organization_id, branch_id)
+            zones = load_zones_from_db(session, organization_id, branch_id, camera_id)
+            options["calibrated_shelf"] = any(zone.zone_type == "shelf" for zone in zones)
             if not zones:
                 zones = load_zones_from_yaml()
                 report("zones", "Set a shelf zone for this branch using coordinates from your camera. Sample zones may not match this video.")
@@ -283,6 +298,9 @@ class VisionWorker:
             alert_manager = pipeline["alert_manager"]
             behavior_detector = pipeline["behavior_detector"]
             sus_detector = pipeline["sus_detector"]
+            retail_pose = pipeline.get("retail_pose")
+            if pipeline.get("pose_error"):
+                report("concealment_pose", pipeline["pose_error"])
             if sus_detector is None:
                 report("setup", "Suspicious activity detector could not initialize. Check the pod log and inference dependencies.")
             if not any(zone.zone_type == "shelf" for zone in zones):
@@ -340,6 +358,12 @@ class VisionWorker:
 
                 activities: list = []
                 if sus_detector is not None:
+                    wrist_observations = None
+                    if retail_pose is not None:
+                        try:
+                            wrist_observations = retail_pose.sample(frame, tracking_result.tracks, shelf_zones, timestamp)
+                        except Exception as exc:
+                            report("concealment_pose", str(exc))
                     try:
                         activities = sus_detector.detect(
                             tracks=tracking_result.tracks,
@@ -349,6 +373,7 @@ class VisionWorker:
                             frame=frame,
                             detections=detections,
                             camera_id=camera_id,
+                            wrist_observations=wrist_observations,
                         )
                     except Exception as exc:
                         report("suspicious_activity", str(exc))
@@ -447,7 +472,7 @@ class VisionWorker:
         success, encoded = cv2.imencode(".jpg", preview, [cv2.IMWRITE_JPEG_QUALITY, 72])
         if success:
             with self._lock:
-                self._previews[run_id] = (frame_number, encoded.tobytes())
+                self._previews[run_id] = (frame_number, encoded.tobytes(), width, height)
                 self._previews.move_to_end(run_id)
                 while len(self._previews) > 16:
                     self._previews.popitem(last=False)

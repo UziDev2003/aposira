@@ -988,6 +988,8 @@ class SuspiciousActivityDetector:
         self.unattended = UnattendedCheckoutDetector(d.unattended_checkout)
         self.unpaid_exit = PossibleUnpaidExitDetector(d.possible_unpaid_exit)
         self.concealment = PossibleConcealmentDetector(d.possible_concealment)
+        from app.pipeline.analytics.concealment_motion import ConcealmentMotion
+        self.concealment_motion = ConcealmentMotion()
         self.last_errors = []
 
         self.anomaly_scorer = anomaly_scorer
@@ -1020,6 +1022,7 @@ class SuspiciousActivityDetector:
         frame: Any = None,
         detections: Any = None,
         camera_id: str = "cam_01",
+        wrist_observations: Optional[Dict] = None,
     ) -> List[SuspiciousActivity]:
         ts = timestamp or time.time()
         activities: List[SuspiciousActivity] = []
@@ -1131,6 +1134,31 @@ class SuspiciousActivityDetector:
         try:
             activities.extend(self.concealment.update(
                 tracks, zones, detections or [], ts, self.cooldowns, camera_id))
+            if wrist_observations is not None and self.concealment.config.enabled:
+                shelves = [zone for zone in zones.values() if zone.zone_type == "shelf"]
+                for person, transfer, wrist_id in self.concealment_motion.update(
+                    tracks, shelves, detections or [], wrist_observations, ts,
+                ):
+                    confidence = min(0.85, person.confidence,
+                                     (transfer.reach_confidence + transfer.contact_confidence) / 2)
+                    if confidence < self.config.alerts.min_confidence or not self.cooldowns.can_emit(
+                        "possible_concealment", (camera_id, person.track_id), ts,
+                        self.concealment.config.cooldown_seconds,
+                    ):
+                        continue
+                    activities.append(SuspiciousActivity(
+                        activity_id=f"{camera_id}_concealment_motion_{person.track_id}_{int(ts * 1000)}",
+                        activity_type=ActivityType.POSSIBLE_CONCEALMENT,
+                        severity=Severity.MEDIUM, confidence=confidence, track_id=person.track_id,
+                        zone_id=transfer.shelf, zone_name=zones[transfer.shelf].name,
+                        camera_id=camera_id, timestamp=ts,
+                        message=f"Possible concealment: hand moved from a shelf into the {transfer.target} area. Review the video.",
+                        evidence={"evidence_type": "shelf_to_body_motion", "target": transfer.target,
+                                  "item_visually_tracked": False, "hand": "left" if wrist_id == 9 else "right",
+                                  "shelf_observations": transfer.samples, "contact_observations": transfer.contact_samples,
+                                  "hand_occluded": transfer.occluded, "requires_review": True},
+                        rule_violations=["possible_concealment:observed_shelf_to_pocket_or_bag_motion"],
+                    ))
         except Exception as error:
             self.last_errors.append(f"Possible concealment: {error}")
 

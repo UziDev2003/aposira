@@ -224,6 +224,7 @@ def live_run(run_id: str, response: Response, after: int = Query(default=0, ge=0
     response.headers["Cache-Control"] = "no-store"
     return {"run": run, "events": events, "after": events[-1]["sequence"] if events else after,
             "more": len(rows) > 100, "preview_frame": preview[0] if preview else None,
+            "preview_size": {"width": preview[2], "height": preview[3]} if preview else None,
             "diagnostics": diagnostics}
 
 
@@ -247,7 +248,7 @@ def stream_preview(run_id: str, scope: Scope = Depends(resolve_scope)):
         while time.monotonic() < deadline:
             preview = worker.preview(run_id)
             if preview is not None and preview[0] != previous:
-                previous, jpeg = preview
+                previous, jpeg = preview[:2]
                 yield struct.pack("!I", len(jpeg)) + jpeg
             if not worker.is_active(run_id):
                 return

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { BellRing, Camera, CircleAlert, Square, Video } from 'lucide-react';
 import './vision.css';
 
@@ -9,9 +9,19 @@ type VisionEvent = {
 };
 type Feed = {
   run: Run; events: VisionEvent[]; after: number; more: boolean; preview_frame: number | null;
+  preview_size?: { width: number; height: number } | null;
   diagnostics: { stage: string; frame: number; message: string }[];
 };
 type Connection = { root: string; key: string; maxUpload: number; previewStream: boolean };
+type Zone = { zone_id: string; camera_id: string | null; name: string; zone_type: string;
+  polygon: number[][]; capacity: number | null; dwell_threshold: number; enabled: boolean };
+type ZoneDraft = { existing?: Zone; name: string; type: string; points: string; snapshot: string };
+
+function polygonPoints(value: string) {
+  const points = value.trim().split(/\s+/).filter(Boolean);
+  if (points.some(point => !/^\d+,\d+$/.test(point))) return [];
+  return points.map(point => point.split(',').map(Number));
+}
 
 async function visionRequest(connection: Connection, scope: Record<string, string>, path: string, options: RequestInit = {}) {
   const headers = new Headers(options.headers);
@@ -85,6 +95,8 @@ export function LiveVision({ organization, branch, notify }: {
   const [error, setError] = useState('');
   const [pollError, setPollError] = useState('');
   const [preview, setPreview] = useState('');
+  const [zones, setZones] = useState<Zone[]>([]);
+  const [draft, setDraft] = useState<ZoneDraft | null>(null);
   const [sound, setSound] = useState(false);
   const audio = useRef<AudioContext | null>(null);
   const soundEnabled = useRef(false);
@@ -102,6 +114,7 @@ export function LiveVision({ organization, branch, notify }: {
     setFeed(null);
     setUrgent(null);
     setPollError('');
+    setDraft(null);
     setRunId(id);
   }
 
@@ -209,6 +222,29 @@ export function LiveVision({ organization, branch, notify }: {
 
   useEffect(() => () => { void audio.current?.close(); }, []);
 
+  const zoneCamera = feed?.run.camera_id;
+  const snapshot = draft?.snapshot;
+  useEffect(() => () => { if (snapshot) URL.revokeObjectURL(snapshot); }, [snapshot]);
+
+  useEffect(() => {
+    if (!connection || !zoneCamera) return;
+    const controller = new AbortController();
+    setZones([]);
+    async function load() {
+      try {
+        const response = await visionRequest(connection!, {
+          'X-Organization-Id': organization, 'X-Branch-Id': branch,
+        }, `/zones?camera_id=${encodeURIComponent(zoneCamera!)}`, { signal: controller.signal });
+        const result = await response.json();
+        if (!controller.signal.aborted) setZones(result.data);
+      } catch (problem) {
+        if (!controller.signal.aborted) setError((problem as Error).message);
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [connection, organization, branch, zoneCamera]);
+
   async function connect(event: FormEvent) {
     event.preventDefault();
     setBusy('connect');
@@ -280,25 +316,55 @@ export function LiveVision({ organization, branch, notify }: {
     finally { setBusy(''); }
   }
 
+  async function drawZone(zone?: Zone) {
+    if (!connection || !runId || !feed?.preview_size) return;
+    setBusy('zone-preview');
+    setError('');
+    try {
+      const response = await visionRequest(connection, scope, `/runs/${encodeURIComponent(runId)}/preview`);
+      const snapshotUrl = URL.createObjectURL(await response.blob());
+      setDraft({ existing: zone?.camera_id ? zone : undefined, name: zone?.name ?? '', type: zone?.zone_type ?? 'shelf',
+        points: zone?.polygon.map(point => point.map(Math.round).join(',')).join(' ') ?? '', snapshot: snapshotUrl });
+    } catch (problem) { setError((problem as Error).message); }
+    finally { setBusy(''); }
+  }
+
+  function addZonePoint(event: MouseEvent<SVGSVGElement>) {
+    if (!draft || !feed?.preview_size) return;
+    const svg = event.currentTarget;
+    const matrix = svg.getScreenCTM();
+    if (!matrix) return;
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+    const { width, height } = feed.preview_size;
+    if (point.x < 0 || point.x > width || point.y < 0 || point.y > height) return;
+    const points = polygonPoints(draft.points);
+    if (points.length >= 100) return;
+    points.push([Math.round(point.x), Math.round(point.y)]);
+    setDraft({ ...draft, points: points.map(coords => coords.join(',')).join(' ') });
+  }
+
   async function saveZone(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!connection) return;
-    const form = new FormData(event.currentTarget);
-    const name = String(form.get('name') ?? '').trim();
-    const zoneType = String(form.get('type'));
-    const points = String(form.get('points') ?? '').trim().split(/\s+/);
-    const polygon = points.map(point => point.split(',').map(Number));
-    if (!name || points.length < 3 || points.some(point => !/^\d+,\d+$/.test(point))) {
-      setError('Enter a zone name and at least three x,y points separated by spaces.');
+    if (!connection || !draft || !zoneCamera || !feed?.preview_size) return;
+    const { width, height } = feed.preview_size;
+    const polygon = polygonPoints(draft.points);
+    const name = draft.name.trim();
+    if (!name || polygon.length < 3 || polygon.some(([x, y]) => x > width || y > height)) {
+      setError('Enter a zone name and draw at least three points inside the frame.');
       return;
     }
     setBusy('zone');
     setError('');
     try {
-      await visionRequest(connection, scope, '/zones', { method: 'POST', body: JSON.stringify({
-        ...payloadScope, zone_id: name, name, zone_type: zoneType, polygon,
+      const response = await visionRequest(connection, scope, '/zones', { method: 'POST', body: JSON.stringify({
+        ...payloadScope, camera_id: zoneCamera, zone_id: draft.existing?.zone_id ?? crypto.randomUUID(),
+        name, zone_type: draft.type, polygon, capacity: draft.existing?.capacity,
+        dwell_threshold: draft.existing?.dwell_threshold, enabled: draft.existing?.enabled,
       }) });
-      notifyRef.current('Zone saved. It applies to the next run.');
+      const saved: Zone = await response.json();
+      setZones(previous => [...previous.filter(zone => zone.camera_id === zoneCamera && zone.zone_id !== saved.zone_id), saved]);
+      setDraft(null);
+      notifyRef.current('Zone saved for this camera. It applies to the next run.');
     } catch (problem) { setError((problem as Error).message); }
     finally { setBusy(''); }
   }
@@ -337,16 +403,6 @@ export function LiveVision({ organization, branch, notify }: {
       </form>
       <p className="helper">{connection ? `Connected for ${organization} / ${branch}` : `Workspace scope ${organization} / ${branch}`}</p>
       {connection && <>
-        <details className="vision-zones">
-          <summary>Configure detection zones</summary>
-          <p className="helper">Use pixel coordinates from the original frame, starting at the top left. Cover the shelf where items are visible and the area where shoppers stand. Zones apply to this branch on the next run.</p>
-          <form className="vision-form" onSubmit={saveZone}>
-            <label className="field"><span>Zone name</span><input name="name" required maxLength={128} placeholder="Aisle 1 shelf"/></label>
-            <label className="field"><span>Zone type</span><select name="type"><option value="shelf">Shelf</option><option value="checkout">Checkout</option><option value="entrance">Entrance or exit</option></select></label>
-            <label className="field"><span>Polygon points</span><input name="points" required placeholder="100,300 550,300 550,650 100,650"/></label>
-            <button className="button" disabled={!!busy}>{busy === 'zone' ? 'Saving…' : 'Save zone'}</button>
-          </form>
-        </details>
         <form className="vision-form" onSubmit={start}>
           <label className="field"><span>Source type</span><select value={mode} onChange={event => setMode(event.target.value === 'rtsp' ? 'rtsp' : 'upload')}><option value="upload">Uploaded video</option><option value="rtsp">RTSP camera</option></select></label>
           <label className="field"><span>Camera ID</span><input required maxLength={128} value={camera} onChange={event => setCamera(event.target.value)}/></label>
@@ -359,8 +415,39 @@ export function LiveVision({ organization, branch, notify }: {
     </section>
     <div className="vision-columns">
       <section className="card vision-panel">
-        <div className="vision-panel-header"><h2>Live preview</h2>{active && <button className="button" disabled={!!busy} onClick={() => void stop()}><Square size={14}/> Stop run</button>}</div>
-        <div className="vision-preview">{preview ? <img alt="Latest annotated frame from the selected Vision run" src={preview}/> : <p>{active ? 'Waiting for the first processed frame…' : feed ? 'A preview is unavailable for this run.' : 'Start or select a run to see its preview.'}</p>}</div>
+        <div className="vision-panel-header"><h2>Live preview</h2><div className="vision-actions">
+          {preview && feed?.preview_size && !draft && <button className="button" disabled={!!busy} onClick={() => void drawZone()}>Draw a zone</button>}
+          {active && <button className="button" disabled={!!busy} onClick={() => void stop()}><Square size={14}/> Stop run</button>}
+        </div></div>
+        <div className="vision-preview">{preview ? <>
+          <img alt={draft ? 'Paused camera frame for drawing a zone' : 'Latest annotated frame from the selected Vision run'} src={draft?.snapshot || preview}/>
+          {feed?.preview_size && <svg className={draft ? 'vision-zone-layer drawing' : 'vision-zone-layer'}
+            viewBox={`0 0 ${feed.preview_size.width} ${feed.preview_size.height}`}
+            aria-label="Camera zone overlay" onClick={addZonePoint}>
+            {zones.filter(zone => zone.enabled).map(zone => <polygon key={zone.zone_id}
+              points={zone.polygon.map(point => point.join(',')).join(' ')} className="vision-zone-existing" />)}
+            {draft && <><polygon className="vision-zone-draft" points={draft.points}/>
+              {polygonPoints(draft.points).map(([x, y], index) => <circle key={index} cx={x} cy={y} r={Math.max(2, feed.preview_size!.width / 140)} />)}
+            </>}
+          </svg>}
+        </> : <p>{active ? 'Waiting for the first processed frame…' : feed ? 'A preview is unavailable for this run.' : 'Start or select a run to see its preview.'}</p>}</div>
+        {draft && <form className="vision-zone-editor" onSubmit={saveZone}>
+          <p className="helper">Click the corners of the zone on the paused frame. Use the coordinates field to enter or adjust points by keyboard.</p>
+          <div className="vision-form">
+            <label className="field"><span>Zone name</span><input required maxLength={255} value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })}/></label>
+            <label className="field"><span>Zone type</span><select value={draft.type} onChange={event => setDraft({ ...draft, type: event.target.value })}><option value="shelf">Shelf</option><option value="checkout">Checkout</option><option value="entrance">Entrance or exit</option><option value="restricted">Restricted</option><option value="general">General</option><option value="custom">Custom</option></select></label>
+            <label className="field"><span>Polygon points</span><input required value={draft.points} onChange={event => setDraft({ ...draft, points: event.target.value })} placeholder="100,300 550,300 550,650"/></label>
+          </div>
+          <div className="vision-actions">
+            <button className="button primary" disabled={!!busy}>{busy === 'zone' ? 'Saving…' : 'Save zone'}</button>
+            <button className="button" type="button" disabled={!!busy || !draft.points} onClick={() => setDraft({ ...draft, points: polygonPoints(draft.points).slice(0, -1).map(point => point.join(',')).join(' ') })}>Undo point</button>
+            <button className="button" type="button" disabled={!!busy} onClick={() => setDraft(null)}>Cancel</button>
+          </div>
+        </form>}
+        {!draft && !!zones.length && <div className="vision-zone-list" aria-label="Zones for this camera">
+          {zones.map(zone => <button key={zone.zone_id} className="button" disabled={!preview || !!busy || !feed?.preview_size}
+            onClick={() => void drawZone(zone)}>{zone.name} · {zone.zone_type}{!zone.camera_id ? ' · branch default' : ''}</button>)}
+        </div>}
         {feed && <p className="vision-progress"><strong>{feed.run.status}</strong> · {feed.run.frame} {feed.run.total > 0 ? `of ${feed.run.total} ` : ''}frames processed</p>}
         {pollError && <p className="vision-error" role="status">{pollError}</p>}
         {feed?.run.error && <p className="vision-error" role="alert">{feed.run.error}</p>}

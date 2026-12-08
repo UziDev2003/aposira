@@ -105,6 +105,7 @@ def test_concealment_is_visible_before_the_upload_finishes(client, monkeypatch, 
         assert live.status_code == 200, live.text
         feed = live.json()
         assert feed["run"]["status"] == "running"
+        assert feed["preview_size"] == {"width": 192, "height": 128}
         alerts = [item for item in feed["events"] if item["alert_type"] == "possible_concealment"]
         assert len(alerts) == 1, feed
         assert alerts[0]["metadata"]["frame_number"] < 20
@@ -191,6 +192,52 @@ def test_latest_capture_discards_queued_frames():
         finish.set()
         capture.release()
     assert closed.is_set()
+
+
+def test_camera_zones_are_loaded_only_for_their_own_camera(client, session):
+    from app.db import list_zones
+
+    def save(zone_id, camera_id, polygon):
+        return client.post("/api/v1/zones", headers=SCOPE, json={
+            "organization_id": ORG, "branch_id": BRANCH, "camera_id": camera_id,
+            "zone_id": zone_id, "name": zone_id, "zone_type": "shelf", "polygon": polygon,
+        })
+
+    polygon = [[0, 0], [80, 0], [80, 60], [0, 60]]
+    assert save("branch-shelf", None, polygon).status_code == 200
+    setup = save("aisle-shelf", "aisle-camera", polygon)
+    assert setup.status_code == 200 and setup.json()["camera_id"] == "aisle-camera"
+    assert save("collinear", "aisle-camera", [[0, 0], [10, 10], [20, 20]]).status_code == 422
+    assert [zone.zone_id for zone in list_zones(session, ORG, BRANCH, "aisle-camera")] == ["aisle-shelf"]
+    other = client.get("/api/v1/zones?camera_id=another-camera", headers=SCOPE).json()["data"]
+    assert [zone["zone_id"] for zone in other] == ["branch-shelf"]
+
+
+@pytest.mark.parametrize("target", ["clothing", "bag", "returned", "inspected"])
+def test_temporal_hand_motion_discriminates_concealment_targets(target):
+    from app.pipeline.analytics.concealment_motion import ConcealmentMotion
+
+    detector = ConcealmentMotion()
+    person = SimpleNamespace(track_id=1, bbox=(70, 40, 130, 170))
+    shelf = SimpleNamespace(zone_id="shelf", contains_point=lambda point: point[0] <= 65)
+    bag = SimpleNamespace(class_id=26, center=(135, 112), bbox=(125, 98, 148, 125))
+    detections = [bag] if target == "bag" else []
+    points = [(0, 0, 0.0)] * 17
+    points[5:7] = [(88, 58, 0.9), (112, 58, 0.9)]
+    points[11:13] = [(92, 108, 0.9), (108, 108, 0.9)]
+    approach = (135, 110, 0.9) if target == "bag" else (101, 107, 0.92)
+    positions = [(61, 75, 0.9)] * 3
+    if target == "returned":
+        positions += [approach] * 2 + [(61, 75, 0.9)] * 10
+    elif target == "inspected":
+        positions += [(100, 76, 0.9)] * 12
+    else:
+        positions += [approach] * 4 + [(0, 0, 0.12)] * 7
+    hits = []
+    for sample, wrist in enumerate(positions):
+        points[9] = wrist
+        hits += detector.update([person], [shelf], detections, {1: points}, sample * 0.12)
+    assert [state.target for _, state, _ in hits] == ([target] if target in ("clothing", "bag") else [])
 
 
 def test_live_api_requires_an_organization_key_when_auth_is_enabled(client, monkeypatch):

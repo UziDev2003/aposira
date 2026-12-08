@@ -4,7 +4,7 @@ The retail dashboard connects directly to the Vision API on a GPU Pod. Commerce 
 
 When the concealment rule raises a flag, the worker commits the event immediately. The dashboard checks for new events approximately every second. The RTSP preview streams separately, using the newest camera frames at up to approximately 15 frames per second. If inference falls behind, it moves to the latest frame. Uploaded videos still analyze every frame. Use **Enable sound** during the monitoring session for an audible review alert.
 
-Vision zooms in around shoppers next to configured shelves to look for small items. It tracks nearby items separately and checks for a visible return to the shelf before raising a concealment alert. A review flag still requires visible evidence of an item moving from the shelf toward the shopper or bag and becoming obscured.
+Vision tracks visible shelf items separately and checks for a return to the shelf before raising a concealment alert. It also reviews observed wrist motion from a calibrated shelf to a pocket or detected bag when the item itself is too small to track. The motion alert is marked for review and identifies its evidence in the event details. The YOLO pose weights download on first use or can be provided in `VISION_POSE_WEIGHTS_DIR`.
 
 ## 1. Start Vision on the GPU Pod
 
@@ -62,7 +62,7 @@ Open **Store Vision**, enter the port 8000 HTTPS base URL and the generated key,
 
 ## 3. Review a video or live camera
 
-1. Expand **Configure detection zones**. Add a **Shelf** polygon using coordinates from the original camera frame. Cover the shelf area where the item is initially visible. Use a stable camera angle. To evaluate unpaid exit, also configure the checkout and entrance or exit regions. These zones apply to the selected branch from the next run. Camera feeds with different viewpoints should use separate branch scopes until per-camera zones are available.
+1. Start a run to get a camera frame, then click **Draw a zone**. Place at least three points on the paused preview and save the named polygon. Draw **Shelf** regions around visible merchandise. For unpaid exit, also mark the checkout and entrance or exit. Camera-specific zones apply on the next run and supersede older branch-wide defaults for that camera.
 2. Choose **Uploaded video** and select a clip up to 50 MiB, or choose **RTSP camera** and enter a stream address reachable from the Pod. For a clip served as RTSP from your laptop, use a network route from the Pod to the laptop's RTSP server. The Pod's `localhost` refers to the Pod itself.
 3. Click **Start monitoring** and watch **Live preview**, **Live alerts** and **Run diagnostics**. Uploaded clips play through once, at the speed the worker can analyze them. RTSP jobs keep processing until stopped or until the camera stops delivering frames.
 4. For calibration, use a clip where a recognizable product moves from the shelf toward a bag or torso and disappears while the person stays visible. The rule waits for consecutive evidence before flagging the event. Compare with a clip showing ordinary handling and returning the item. Flags are review requests. Detector accuracy depends on the merchandise class, camera view and zone placement.
@@ -79,6 +79,6 @@ Readiness is public. For the routes below, prepend `/api/v1` and send `X-API-Key
 - `GET /runs/{run_id}/preview` returns the latest annotated JPEG. Request it when `preview_frame` changes.
 - `GET /runs/{run_id}/preview/stream` delivers preview frames in ~30-second connections. Each frame starts with a 4-byte unsigned big-endian JPEG length. The dashboard reconnects and falls back to the JPEG endpoint if necessary.
 - `POST /events/{event_id}/acknowledge` stores the acknowledgement. `POST /runs/{run_id}/stop` requests that the current run end.
-- `GET /zones` lists branch zones. `POST /zones` creates or updates a polygon given `organization_id`, `branch_id`, `zone_id`, `name`, `zone_type` and `polygon` as pixel-coordinate pairs.
+- `GET /zones?camera_id=CAMERA` lists the camera's effective zones. `POST /zones` creates or updates a polygon given `organization_id`, `branch_id`, `zone_id`, optional `camera_id`, `name`, `zone_type` and `polygon` as original-frame pixel-coordinate pairs. The live feed returns original dimensions as `preview_size`.
 
 RunPod's HTTP proxy applies a request timeout. The API uses short-lived polling requests after an upload or RTSP start. For large videos on slow connections, use a shorter clip or a Pod-reachable RTSP stream. [RunPod proxy behavior](https://docs.runpod.io/pods/configuration/expose-ports)

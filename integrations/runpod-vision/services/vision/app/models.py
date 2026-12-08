@@ -73,6 +73,7 @@ class Zone(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     organization_id: Mapped[str] = mapped_column(String(128), nullable=False)
     branch_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    camera_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     zone_id: Mapped[str] = mapped_column(String(128), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     zone_type: Mapped[str] = mapped_column(String(64), default="general")

@@ -47,6 +47,7 @@
 }
 
 .vision-preview {
+  position: relative;
   margin-top: 12px;
   min-height: 200px;
   aspect-ratio: 16 / 9;
@@ -61,6 +62,15 @@
 
 .vision-preview img { width: 100%; height: 100%; object-fit: contain; }
 .vision-preview p { margin: 16px; }
+.vision-zone-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.vision-zone-layer.drawing { cursor: crosshair; pointer-events: auto; touch-action: manipulation; }
+.vision-zone-layer polygon { stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.vision-zone-existing { fill: #64c49c22; stroke: #77e2b5; }
+.vision-zone-draft { fill: #ffd1753d; stroke: #ffd175; }
+.vision-zone-layer circle { fill: #ffd175; stroke: #1a352b; }
+.vision-actions, .vision-zone-list { display: flex; gap: 8px; flex-wrap: wrap; }
+.vision-zone-editor, .vision-zone-list { margin-top: 12px; }
+.vision-zone-editor .vision-actions { margin-top: 12px; }
 .vision-runs { max-width: 360px; }
 .vision-progress, .vision-empty, .vision-diag { font-size: 0.9rem; }
 .vision-error { color: #9d2526; overflow-wrap: anywhere; }
@@ -101,8 +111,6 @@
 .vision-diagnostic-title { display: flex; align-items: center; gap: 8px; }
 .vision-diag { padding-left: 20px; overflow-wrap: anywhere; }
 .vision-diag li + li { margin-top: 8px; }
-.vision-zones { margin-top: 16px; }
-.vision-zones summary { cursor: pointer; font-weight: 600; }
 
 @media (max-width: 850px) {
   .vision-columns { grid-template-columns: minmax(0, 1fr); }

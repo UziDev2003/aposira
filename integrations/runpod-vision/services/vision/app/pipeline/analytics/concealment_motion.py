@@ -1,0 +1,113 @@
+"""Temporal shelf-to-pocket and shelf-to-bag evidence from observed wrists."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from math import hypot
+
+
+@dataclass
+class HandTransfer:
+    shelf: str
+    start: tuple[float, float]
+    reached_at: float
+    last_reach: float
+    reach_confidence: float
+    samples: int = 1
+    target: str = ""
+    contact_at: float = 0.0
+    contact_confidence: float = 0.0
+    contact_samples: int = 0
+    occluded: bool = False
+
+
+class ConcealmentMotion:
+    def __init__(self):
+        self._hands: dict[tuple[int, int], HandTransfer] = {}
+
+    @staticmethod
+    def _midpoint(keypoints, indices):
+        points = [(x, y) for x, y, score in (keypoints[index] for index in indices) if score >= 0.35]
+        if not points:
+            return None
+        return (sum(x for x, _ in points) / len(points), sum(y for _, y in points) / len(points))
+
+    @staticmethod
+    def _bag_target(wrist, bags, bbox, scale):
+        x, y = wrist
+        x1, y1, x2, y2 = bbox
+        for bag in bags:
+            bx, by = bag.center
+            if not (x1 - scale <= bx <= x2 + scale and y1 <= by <= y2 + scale * 0.2):
+                continue
+            left, top, right, bottom = bag.bbox
+            if left <= x <= right and top <= y <= bottom:
+                return True
+        return False
+
+    def update(self, tracks, shelves, detections, observations, ts):
+        self._hands = {key: state for key, state in self._hands.items()
+                       if ts - max(state.last_reach, state.contact_at) <= 3.0}
+        bags = [item for item in detections if item.class_id in {24, 25, 26, 28}]
+        hits = []
+        for track in tracks:
+            pose = observations.get(track.track_id)
+            if pose is None:
+                continue
+            hips = self._midpoint(pose, (11, 12))
+            shoulders = self._midpoint(pose, (5, 6))
+            if hips is None or shoulders is None:
+                continue
+            arm = (hips[0] - shoulders[0], hips[1] - shoulders[1])
+            torso = hypot(*arm)
+            if torso < 9:
+                continue
+            for wrist_id, hip_id in ((9, 11), (10, 12)):
+                x, y, visibility = pose[wrist_id]
+                wrist = (x, y)
+                key = (track.track_id, wrist_id)
+                state = self._hands.get(key)
+                if visibility < 0.38:
+                    if state and state.target:
+                        state.occluded = True
+                else:
+                    rx, ry = x - shoulders[0], y - shoulders[1]
+                    level = (rx * arm[0] + ry * arm[1]) / torso**2
+                    lateral = abs(rx * arm[1] - ry * arm[0]) / torso**2
+                    hx, hy, hip_confidence = pose[hip_id]
+                    near_hip = hip_confidence >= 0.35 and hypot(x - hx, y - hy) <= torso * 0.64
+                    pocket = 0.7 <= level <= 1.38 and (lateral <= 0.56 or near_hip)
+                    inside_bag = self._bag_target(wrist, bags, track.bbox, torso)
+                    target = "bag" if inside_bag else ("clothing" if pocket else "")
+                    shelf = next((zone for zone in shelves if zone.contains_point(wrist)), None)
+                    external_reach = shelf and not target and (lateral >= 0.48 or level < 0.65)
+                    if external_reach:
+                        if (not state or state.target or state.shelf != shelf.zone_id
+                                or ts - state.last_reach > 0.5):
+                            self._hands[key] = HandTransfer(shelf.zone_id, wrist, ts, ts, visibility)
+                        else:
+                            state.samples += 1
+                            state.last_reach = ts
+                            state.reach_confidence = max(state.reach_confidence, visibility)
+                            if hypot(x - hips[0], y - hips[1]) > hypot(state.start[0] - hips[0], state.start[1] - hips[1]):
+                                state.start = wrist
+                        continue
+                    if not state:
+                        continue
+                    if target and state.samples >= 2 and (state.target or ts - state.last_reach <= 2.4):
+                        travel = hypot(wrist[0] - state.start[0], wrist[1] - state.start[1])
+                        if travel >= max(8.0, torso * 0.34):
+                            if not state.target:
+                                state.target = target
+                                state.contact_at = ts
+                            if target == "bag":
+                                state.target = "bag"
+                            state.contact_samples += 1
+                            state.contact_confidence = max(state.contact_confidence, visibility)
+                    elif state.target:
+                        self._hands.pop(key, None)
+                        continue
+                if state and state.target and ts - state.contact_at >= 0.65:
+                    if state.contact_samples >= 3 or (state.occluded and state.contact_samples >= 2):
+                        self._hands.pop(key, None)
+                        hits.append((track, state, wrist_id))
+        return hits

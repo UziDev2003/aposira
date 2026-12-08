@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from typing import List, Optional
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select, text
 from sqlalchemy.orm import Session
 
 from apocore.database import get_engine, get_session_factory
@@ -22,7 +22,10 @@ def create_schema(engine=None) -> None:
     Alembic. Production deployments should run the migrations instead.
     """
     engine = engine or get_engine()
-    Base.metadata.create_all(bind=engine)
+    with engine.begin() as connection:
+        Base.metadata.create_all(bind=connection)
+        if "camera_id" not in {column["name"] for column in inspect(connection).get_columns("zones")}:
+            connection.execute(text("ALTER TABLE zones ADD COLUMN camera_id VARCHAR(128)"))
     logger.info("Vision schema is up to date")
 
 
@@ -37,7 +40,8 @@ def get_session() -> Session:
     return get_session_factory()()
 
 
-def list_zones(session: Session, organization_id: str, branch_id: str) -> List[Zone]:
+def list_zones(session: Session, organization_id: str, branch_id: str | None,
+               camera_id: str | None = None) -> List[Zone]:
     """Every zone in the scope, ordered by id."""
     stmt = (
         select(Zone)
@@ -47,7 +51,11 @@ def list_zones(session: Session, organization_id: str, branch_id: str) -> List[Z
         )
         .order_by(Zone.zone_id)
     )
-    return list(session.execute(stmt).scalars())
+    zones = list(session.execute(stmt).scalars())
+    if camera_id is None:
+        return zones
+    camera_zones = [zone for zone in zones if zone.camera_id == camera_id]
+    return camera_zones or [zone for zone in zones if zone.camera_id is None]
 
 
 def list_cameras(session: Session, organization_id: str, branch_id: str) -> List[Camera]:

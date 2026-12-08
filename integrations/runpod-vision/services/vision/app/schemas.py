@@ -46,6 +46,7 @@ class ZoneCreate(BaseModel):
 
     organization_id: str = Field(min_length=1)
     branch_id: str = Field(min_length=1)
+    camera_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
     zone_id: str = Field(min_length=1, max_length=128)
     name: str = Field(min_length=1, max_length=255)
     zone_type: str = Field(default="general", description="entrance, checkout, shelf, restricted or custom")
@@ -61,6 +62,7 @@ class ZoneOut(BaseModel):
     id: int
     organization_id: str
     branch_id: str
+    camera_id: Optional[str] = None
     zone_id: str
     name: str
     zone_type: str
