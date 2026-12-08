@@ -1,5 +1,7 @@
 # APOSIRA Store Vision on RunPod
 
+[Dashboard quick start and video](../../docs/QUICKSTART.md)
+
 The retail dashboard connects directly to the Vision API on a GPU Pod. Commerce and forecasting keep their current connections. Vision stores the run history, zone definitions, alerts and acknowledgements in its own database.
 
 When the concealment rule raises a flag, the worker commits the event immediately. The dashboard checks for new events approximately every second. The RTSP preview streams separately, using the newest camera frames at up to approximately 15 frames per second. If inference falls behind, it moves to the latest frame. Uploaded videos still analyze every frame. Use **Enable sound** during the monitoring session for an audible review alert.
@@ -33,6 +35,8 @@ APOSIRA_SERVE_DASHBOARD=1 bash services/vision/run_runpod.sh
 Copy the generated key into your private dashboard session. Replace `my-business` if your workspace's organization differs. For a hosted dashboard, append its exact HTTPS origin to `CORS_ORIGINS` and restart Vision. Enter origins without trailing slashes. Keep the terminal session running, or run the same commands in `tmux` on the Pod. Reuse the same `API_KEYS` value when restarting so operators can reconnect.
 
 The launcher reuses the Pod's PyTorch installation and caches the virtual environment on `/workspace`. The first inference run may download YOLOv8 weights. You can set `VISION_MODEL_PATH` to an absolute path on the Pod to use existing compatible weights. The default class filters use COCO class IDs.
+
+The compressed RTSP validation used `yolo26m.pt` for objects and `yolo26s-pose.pt` for wrists. To reproduce that setup, point `VISION_MODEL_PATH` to the downloaded `yolo26m.pt` and set `VISION_POSE_WEIGHTS_DIR` to the directory containing `yolo26s-pose.pt` before launching.
 
 Use your Pod's connection URL for port 8000. For example, if the Pod ID is `abc123`, the Vision API base URL is `https://abc123-8000.proxy.runpod.net`. Port 8888 serves JupyterLab. Check the Vision API and its database using the public readiness probe.
 

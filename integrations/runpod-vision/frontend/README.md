@@ -1,13 +1,13 @@
 # APOSIRA Retail Workspace
 
-A standalone React + TypeScript frontend for APOSIRA Commerce and Forecasting. Vision is reserved for a later integration.
+A standalone React + TypeScript frontend for APOSIRA Commerce, Forecasting and Store Vision. See the [dashboard quick start](../../../docs/QUICKSTART.md) and the [RunPod deployment guide](../README.md).
 
 ## Run locally
 
 Requires Node.js 22 or later.
 
 ```powershell
-cd D:\FYP\aposira-frontend
+cd integrations/runpod-vision/frontend
 npm ci
 npm run dev
 ```
@@ -32,6 +32,7 @@ For Railway, use the included Dockerfile, or build with `npm ci && npm run build
 - **Customers:** customer creation and accumulated loyalty points from the API.
 - **Demand forecasting:** CSV/JSON upload, commerce sync, history chart, 7/14/30-day forecasts, automatic selection, seasonal/mean/TSB/boosted Poisson/LightGBM/Prophet/blend options, error metrics, bounds, CSV/Excel/PDF exports. Forecast dates follow the latest recorded history, rather than the current calendar date.
 - **Inventory planning:** current-stock/service-level inputs, EOQ, safety stock, reorder point, days of supply, recommended quantity, exports, and ABC classification.
+- **Store Vision:** video uploads, live RTSP, camera-specific zone drawing, and **Possible Concealment** alerts for review.
 - **Activity log:** recorded audit events and CSV export.
 - **Connections:** editable API service roots, organization/branch scope, stock threshold, saved connection health checks, and documentation links.
 
@@ -48,7 +49,7 @@ Hosted service roots:
 
 The client appends `/api/v1`. Commerce requests send `X-Organization-Id` and `X-Branch-Id`. Browser requests require matching backend CORS configuration. The current API deployments allow cross-origin requests and do not enforce authentication; use demo data until server-side access controls are implemented. Private frontend hosting does not protect the separately exposed APIs.
 
-The UI never connects directly to PostgreSQL and never contains DB credentials. The Railway services own their DB connection strings.
+The Railway services own their database connection strings. Store Vision accepts its RunPod API base URL and organization-scoped key in the dashboard.
 
 ## Validation
 

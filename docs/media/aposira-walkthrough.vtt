@@ -1,0 +1,82 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:08.453
+This is APOSIRA, a workspace for sales, stock, demand forecasting, and store video.
+
+00:00:08.453 --> 00:00:15.080
+We will use a sample store to walk through the dashboard and a live camera setup.
+
+00:00:15.080 --> 00:00:23.438
+Open Connections and enter the Commerce and Forecasting API base URLs provided by your administrator.
+
+00:00:23.438 --> 00:00:32.835
+Select the organization and branch for your store. Save connections and check that both services are online.
+
+00:00:32.835 --> 00:00:39.922
+In Products and Stock, add your product and record opening stock or a supplier receipt.
+
+00:00:39.922 --> 00:00:49.684
+Use Point of Sale to build a basket and confirm the payment. Review the receipt and fulfilment status in
+Orders.
+
+00:00:49.684 --> 00:00:56.691
+In Demand Forecasting, upload sales history or sync completed commerce sales.
+
+00:00:56.691 --> 00:01:06.273
+Choose a product, store and forecast horizon. Review the validation results and uncertainty before exporting.
+
+00:01:06.273 --> 00:01:12.606
+Open Inventory Planning to use stock and lead times in your reorder decision.
+
+00:01:12.606 --> 00:01:21.108
+Open Store Vision. Paste the RunPod HTTPS base URL for port eight thousand.
+
+00:01:21.108 --> 00:01:30.855
+Enter the Vision API key shared by your administrator, then click Connect. The key stays in this browser
+session.
+
+00:01:30.855 --> 00:01:38.278
+Choose Uploaded video, enter a camera ID, and select a clip up to fifty mebibytes.
+
+00:01:38.278 --> 00:01:46.395
+Click Start monitoring. Watch the preview and alerts while the service processes the clip.
+
+00:01:46.395 --> 00:01:56.567
+When a camera frame is available, click Draw a zone. On the paused image, click at least three corners around
+the merchandise.
+
+00:01:56.567 --> 00:02:06.149
+Name the zone, choose Shelf, and save it. Start another run using the same camera ID to apply the zone.
+
+00:02:06.149 --> 00:02:14.431
+To monitor a live feed, choose RTSP camera and reuse the camera ID you used for the shelf zone.
+
+00:02:14.431 --> 00:02:21.664
+Paste a stream URL that the RunPod worker can reach, then click Start monitoring.
+
+00:02:21.664 --> 00:02:29.616
+For a repeatable test, put the clip on the same Pod and run the replay command from the repository root.
+
+00:02:29.616 --> 00:02:38.968
+Wait for RTSP stream ready, then paste the printed address into the dashboard. The helper loops the clip.
+
+00:02:38.968 --> 00:02:47.661
+Use CRF thirty for a more compressed replay. Stop the publisher with Control C when you are done.
+
+00:02:47.661 --> 00:02:55.678
+When the detector flags possible concealment, the Review requested banner and Live alerts show the event.
+
+00:02:55.678 --> 00:03:02.980
+Use Enable sound for an audible cue. Review the footage before acknowledging the alert.
+
+00:03:02.980 --> 00:03:11.448
+Use Recent runs to reopen saved alerts. Choose Stop run when you are finished monitoring.
+
+00:03:11.448 --> 00:03:18.620
+If the preview fails, check Run diagnostics and verify that the Pod can reach your source.
+
+00:03:18.620 --> 00:03:26.282
+If an alert is missing, check the camera ID, shelf zone, and visibility of the item and bag.
+
+00:03:26.282 --> 00:03:33.730
+The quick-start guide and RunPod deployment guide are linked from the repository README.

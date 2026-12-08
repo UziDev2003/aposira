@@ -1,5 +1,13 @@
 # APOSIRA
 
+## Start here
+
+- [Dashboard quick start](docs/QUICKSTART.md) covers commerce, forecasting, uploaded video, live RTSP and camera zones.
+- [Watch the APOSIRA walkthrough](docs/media/aposira-walkthrough.mp4) demonstrates the workflow with sample data. [Captions](docs/media/aposira-walkthrough.vtt)
+- [Deploy Store Vision to RunPod](integrations/runpod-vision/README.md) for the React dashboard, GPU worker, database and Vision API.
+
+## Local Streamlit workspace
+
 One local application combining retail operations, the retail forecasting project, and Smart Store Vision AI. The application follows the APOSIRA product identity at https://aposira.vercel.app and the three supplied project reports.
 
 ## Start
@@ -67,9 +75,9 @@ This is a combined local prototype, not a finished implementation of every requi
 
 See `docs/requirements-alignment.md` for source traceability, implemented behavior, and remaining report targets. The Vercel marketing website and original DOCX files were not modified or deployed.
 
-## RunPod deployment
+## RunPod deployment for the local Streamlit workspace
 
-This GitHub repository is private. Authenticate on the Pod with a GitHub account that has access. If GitHub CLI is installed:
+If your repository access requires authentication, sign in on the Pod with a GitHub account that has access. If GitHub CLI is installed:
 
 ```bash
 gh auth login --hostname github.com --git-protocol https --web

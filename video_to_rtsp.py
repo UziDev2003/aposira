@@ -157,7 +157,7 @@ def run(args):
             '-re', '-stream_loop', '-1', '-i', str(video), '-map', '0:v:0', '-an',
             '-vf', f'fps={args.fps},scale=trunc(iw/2)*2:trunc(ih/2)*2',
             '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency',
-            '-pix_fmt', 'yuv420p', '-g', str(args.fps * 2), '-bf', '0',
+            '-pix_fmt', 'yuv420p', '-crf', str(args.crf), '-g', str(args.fps * 2), '-bf', '0',
             '-f', 'rtsp', '-rtsp_transport', 'tcp', url,
         ], 'publisher', logs)
         deadline = time.monotonic() + 30
@@ -168,7 +168,7 @@ def run(args):
                 raise RuntimeError(f'No readable RTSP video was published within 30 seconds. See {logs}.')
             time.sleep(0.3)
         print(f'\nRTSP stream ready: {url}\n'
-              'Store Vision → Live Stream (Webcam/RTSP) → RTSP → paste this URL → Start.\n'
+              'Store Vision → RTSP camera → paste this URL → Start monitoring.\n'
               'The video loops continuously. Keep this script running. Ctrl+C stops it.\n', flush=True)
         if args.bind == '0.0.0.0':
             print(f'Remote viewers use rtsp://<server-IP>:<mapped-TCP-port>/{args.path}', flush=True)
@@ -191,11 +191,12 @@ def main():
     parser.add_argument('--path', default='store', help='RTSP stream name (default: store)')
     parser.add_argument('--bind', default='127.0.0.1', help='Listener IPv4 address; use 0.0.0.0 for remote readers')
     parser.add_argument('--fps', type=int, default=15, help='Output frames per second, at normal playback speed')
+    parser.add_argument('--crf', type=int, default=23, help='H.264 compression from 0 (lossless) to 51 (lowest quality)')
     parser.add_argument('--duration', type=float, default=0, help='Stop after this many streaming seconds; 0 loops indefinitely')
     args = parser.parse_args()
-    if (not 1 <= args.port <= 65535 or not 1 <= args.fps <= 60
+    if (not 1 <= args.port <= 65535 or not 1 <= args.fps <= 60 or not 0 <= args.crf <= 51
             or not math.isfinite(args.duration) or args.duration < 0):
-        parser.error('Use port 1–65535, FPS 1–60, and a nonnegative duration.')
+        parser.error('Use port 1–65535, FPS 1–60, CRF 0–51, and a nonnegative duration.')
     if not re.fullmatch(r'[a-zA-Z0-9_-]+', args.path):
         parser.error('Stream path must contain only letters, numbers, hyphens or underscores.')
     try:
