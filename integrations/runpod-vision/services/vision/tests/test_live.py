@@ -213,7 +213,7 @@ def test_camera_zones_are_loaded_only_for_their_own_camera(client, session):
     assert [zone["zone_id"] for zone in other] == ["branch-shelf"]
 
 
-@pytest.mark.parametrize("target", ["clothing", "bag", "returned", "inspected"])
+@pytest.mark.parametrize("target", ["clothing", "bag", "quick_tuck", "returned", "returned_after_occlusion", "inspected"])
 def test_temporal_hand_motion_discriminates_concealment_targets(target):
     from app.pipeline.analytics.concealment_motion import ConcealmentMotion
 
@@ -229,6 +229,10 @@ def test_temporal_hand_motion_discriminates_concealment_targets(target):
     positions = [(61, 75, 0.9)] * 3
     if target == "returned":
         positions += [approach] * 2 + [(61, 75, 0.9)] * 10
+    elif target == "returned_after_occlusion":
+        positions += [approach] * 2 + [(0, 0, 0.1)] + [(61, 75, 0.9)] * 9
+    elif target == "quick_tuck":
+        positions += [approach] * 2 + [(0, 0, 0.1)] + [(71, 142, 0.9)] * 9
     elif target == "inspected":
         positions += [(100, 76, 0.9)] * 12
     else:
@@ -237,7 +241,10 @@ def test_temporal_hand_motion_discriminates_concealment_targets(target):
     for sample, wrist in enumerate(positions):
         points[9] = wrist
         hits += detector.update([person], [shelf], detections, {1: points}, sample * 0.12)
-    assert [state.target for _, state, _ in hits] == ([target] if target in ("clothing", "bag") else [])
+    expected = "clothing" if target == "quick_tuck" else target
+    assert [state.target for _, state, _ in hits] == ([expected] if expected in ("clothing", "bag") else [])
+    if target == "quick_tuck":
+        assert hits[0][1].withdrawn
 
 
 def test_live_api_requires_an_organization_key_when_auth_is_enabled(client, monkeypatch):

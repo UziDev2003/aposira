@@ -16,7 +16,7 @@ class RetailPose:
         self._last_sample = float("-inf")
 
     def sample(self, frame, tracks, shelves, timestamp):
-        if timestamp - self._last_sample < 0.105:
+        if timestamp - self._last_sample < 0.08:
             return None
         self._last_sample = timestamp
         height, width = frame.shape[:2]

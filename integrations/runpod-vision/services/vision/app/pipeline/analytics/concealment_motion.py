@@ -18,6 +18,7 @@ class HandTransfer:
     contact_confidence: float = 0.0
     contact_samples: int = 0
     occluded: bool = False
+    withdrawn: bool = False
 
 
 class ConcealmentMotion:
@@ -104,8 +105,13 @@ class ConcealmentMotion:
                             state.contact_samples += 1
                             state.contact_confidence = max(state.contact_confidence, visibility)
                     elif state.target:
-                        self._hands.pop(key, None)
-                        continue
+                        # A quick tuck can end with the hand emerging while
+                        # the item stays hidden. Preserve that evidence until
+                        # confirmation unless the hand returns to a shelf.
+                        if (shelf or not state.occluded or state.contact_samples < 2):
+                            self._hands.pop(key, None)
+                            continue
+                        state.withdrawn = True
                 if state and state.target and ts - state.contact_at >= 0.65:
                     if state.contact_samples >= 3 or (state.occluded and state.contact_samples >= 2):
                         self._hands.pop(key, None)
