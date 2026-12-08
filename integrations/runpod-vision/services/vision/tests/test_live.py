@@ -216,13 +216,16 @@ def test_camera_zones_are_loaded_only_for_their_own_camera(client, session):
 @pytest.mark.parametrize("target", ["clothing", "bag", "quick_tuck", "visibility_drop", "plain_withdrawal",
                                    "bag_withdrawal", "single_bag_contact", "bag_returned",
                                    "bag_partial_wrist", "bag_all_weak",
+                                   "bag_opening_jitter", "bag_brief_dropout",
                                    "returned", "returned_after_occlusion", "inspected"])
 def test_temporal_hand_motion_discriminates_concealment_targets(target):
     from app.pipeline.analytics.concealment_motion import ConcealmentMotion
 
     detector = ConcealmentMotion()
     person = SimpleNamespace(track_id=1, bbox=(70, 40, 130, 170))
-    shelf = SimpleNamespace(zone_id="shelf", contains_point=lambda point: point[0] <= 65)
+    shelf = SimpleNamespace(zone_id="shelf", contains_point=lambda point: (
+        point[0] <= 65 or (target == "bag_brief_dropout" and point[0] >= 125)
+    ))
     bag = SimpleNamespace(class_id=26, center=(135, 112), bbox=(125, 98, 148, 125))
     bag_scenario = target.startswith("bag") or target == "single_bag_contact"
     detections = [bag] if bag_scenario else []
@@ -248,18 +251,23 @@ def test_temporal_hand_motion_discriminates_concealment_targets(target):
     elif target in ("bag_partial_wrist", "bag_all_weak"):
         positions += [(135, 110, 0.31), (135, 110, 0.50 if target == "bag_partial_wrist" else 0.31)]
         positions += [(135, 110, 0.33)] * 3 + [(0, 0, 0.12)] * 7
+    elif target == "bag_opening_jitter":
+        positions += [approach, (135, 89, 0.8)] * 3 + [(0, 0, 0.12)] * 7
     else:
         positions += [approach] * 4 + [(0, 0, 0.12)] * 7
     hits = []
     for sample, wrist in enumerate(positions):
         points[9] = wrist
-        hits += detector.update([person], [shelf], detections, {1: points}, sample * 0.12)
+        visible = [] if target == "bag_brief_dropout" and sample == 4 else detections
+        hits += detector.update([person], [shelf], visible, {1: points}, sample * 0.12)
     expected = "clothing" if target in ("quick_tuck", "visibility_drop") else target
-    if target in ("bag_withdrawal", "bag_partial_wrist"):
+    if target in ("bag_withdrawal", "bag_partial_wrist", "bag_opening_jitter", "bag_brief_dropout"):
         expected = "bag"
     assert [state.target for _, state, _ in hits] == ([expected] if expected in ("clothing", "bag") else [])
     if target == "quick_tuck":
         assert hits[0][1].withdrawn
+    if target == "bag_brief_dropout":
+        assert hits[0][1].bag_samples == 3
 
 
 def test_weak_person_detection_preserves_only_the_matching_track():

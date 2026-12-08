@@ -24,6 +24,7 @@ class HandTransfer:
     bag_samples: int = 0
     bag_confidence: float = 0.0
     last_bag_at: float = 0.0
+    last_bag_wrist: tuple[float, float] | None = None
     occluded: bool = False
     visibility_dropped: bool = False
     withdrawn: bool = False
@@ -49,8 +50,10 @@ class ConcealmentMotion:
             if not (x1 - scale <= bx <= x2 + scale and y1 <= by <= y2 + scale * 0.4):
                 continue
             left, top, right, bottom = bag.bbox
-            # The opening can sit just above the visible fabric of the bag.
-            if left <= x <= right and top - min(scale * 0.18, (bottom - top) * 0.3) <= y <= bottom:
+            # Allow for the opening above the visible fabric and the few
+            # pixels of wrist/box jitter common in compressed video.
+            opening_margin = min(scale * 0.24, (bottom - top) * 0.36)
+            if left <= x <= right and top - opening_margin <= y <= bottom:
                 return True
         return False
 
@@ -79,6 +82,13 @@ class ConcealmentMotion:
                 # An entering wrist is partly hidden by the bag opening. Keep
                 # weaker points there without treating them as shelf reaches.
                 inside_bag = visibility >= 0.30 and self._bag_target(wrist, bags, track.bbox, torso)
+                if state and state.last_bag_wrist and not inside_bag and visibility >= 0.38:
+                    # A brief box dropout at the same opening must not turn
+                    # this contact into a new shelf reach. Count only frames
+                    # with an observed bag when confirming the transfer.
+                    last_x, last_y = state.last_bag_wrist
+                    if ts - state.last_bag_at <= 0.25 and hypot(x - last_x, y - last_y) <= torso * 0.16:
+                        continue
                 if visibility < 0.38 and not inside_bag:
                     if state and state.target:
                         state.occluded = True
@@ -119,6 +129,7 @@ class ConcealmentMotion:
                                 state.bag_samples += 1
                                 state.bag_confidence = max(state.bag_confidence, visibility)
                                 state.last_bag_at = ts
+                                state.last_bag_wrist = wrist
                             state.contact_samples += 1
                             state.contact_confidence = max(state.contact_confidence, visibility)
                             state.last_contact = wrist
