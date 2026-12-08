@@ -32,11 +32,20 @@ class ByteTracker:
         self.times: List[float] = []
 
     def update(self, frame, detections: List, ts: Optional[float] = None) -> TrackingResult:
-        ts = ts or time.time()
+        ts = time.time() if ts is None else ts
         start = time.perf_counter()
         self.frame_count += 1
         result_tracks = []
 
+        live_ids = set()
+        for tid, track in list(self.tracks.items()):
+            if ts - track.timestamp > self.buffer / 30.0:
+                del self.tracks[tid]
+                self.histories.pop(tid, None)
+            else:
+                live_ids.add(tid)
+
+        candidates = []
         for d in detections:
             # Extract bbox and conf from Detection object or list
             if hasattr(d, 'bbox'):
@@ -45,29 +54,29 @@ class ByteTracker:
                 vals = list(map(float, d[:5])); x1, y1, x2, y2 = map(int, vals[:4]); conf = vals[4]
             else: continue
 
+            candidates.append((conf, (x1, y1, x2, y2)))
+
+        for conf, box in sorted(candidates, key=lambda candidate: candidate[0], reverse=True):
+            x1, y1, x2, y2 = box
             center = ((x1+x2)//2, (y1+y2)//2)
-            matched = False
-
-            # Match with existing tracks using IoU
-            for tid, t in list(self.tracks.items()):
-                if self._iou(t.bbox, (x1, y1, x2, y2)) > 0.3:
-                    t.bbox = (x1, y1, x2, y2); t.confidence = conf; t.timestamp = ts
-                    t.history.append((ts, center)); self.histories[tid].append((ts, center))
-                    if len(self.histories[tid]) > 30: self.histories[tid].pop(0)
-                    result_tracks.append(t); matched = True; break
-
-            # Create new track
-            if not matched and conf > self.thresh:
+            overlap, tid = max(((self._iou(self.tracks[tid].bbox, box), tid) for tid in live_ids),
+                               default=(0.0, 0))
+            if overlap > 0.3:
+                live_ids.remove(tid)
+                track = self.tracks[tid]
+                track.bbox = box
+                track.confidence = conf
+                track.timestamp = ts
+                track.history.append((ts, center))
+                self.histories[tid].append((ts, center))
+                if len(self.histories[tid]) > 30:
+                    self.histories[tid].pop(0)
+                result_tracks.append(track)
+            elif conf >= self.thresh:
                 tid = self.next_id; self.next_id += 1
-                t = Track(tid, 0, conf, (x1, y1, x2, y2), ts, [(ts, center)])
+                t = Track(tid, 0, conf, box, ts, [(ts, center)])
                 self.tracks[tid] = t; self.histories[tid] = [(ts, center)]
                 result_tracks.append(t)
-
-        # Remove stale tracks
-        for tid in list(self.tracks.keys()):
-            if ts - self.tracks[tid].timestamp > self.buffer / 30.0:
-                del self.tracks[tid]
-                if tid in self.histories: del self.histories[tid]
 
         self.times.append(time.perf_counter() - start)
         return TrackingResult(result_tracks, self.frame_count, ts, len(detections), len(result_tracks))

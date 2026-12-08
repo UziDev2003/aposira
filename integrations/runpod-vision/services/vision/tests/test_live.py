@@ -214,6 +214,7 @@ def test_camera_zones_are_loaded_only_for_their_own_camera(client, session):
 
 
 @pytest.mark.parametrize("target", ["clothing", "bag", "quick_tuck", "visibility_drop", "plain_withdrawal",
+                                   "bag_withdrawal", "single_bag_contact", "bag_returned",
                                    "returned", "returned_after_occlusion", "inspected"])
 def test_temporal_hand_motion_discriminates_concealment_targets(target):
     from app.pipeline.analytics.concealment_motion import ConcealmentMotion
@@ -222,13 +223,14 @@ def test_temporal_hand_motion_discriminates_concealment_targets(target):
     person = SimpleNamespace(track_id=1, bbox=(70, 40, 130, 170))
     shelf = SimpleNamespace(zone_id="shelf", contains_point=lambda point: point[0] <= 65)
     bag = SimpleNamespace(class_id=26, center=(135, 112), bbox=(125, 98, 148, 125))
-    detections = [bag] if target == "bag" else []
+    bag_scenario = target.startswith("bag") or target == "single_bag_contact"
+    detections = [bag] if bag_scenario else []
     points = [(0, 0, 0.0)] * 17
     points[5:7] = [(88, 58, 0.9), (112, 58, 0.9)]
     points[11:13] = [(92, 108, 0.9), (108, 108, 0.9)]
-    approach = (135, 110, 0.9) if target == "bag" else (101, 107, 0.92)
+    approach = (135, 110, 0.9) if bag_scenario else (101, 107, 0.92)
     positions = [(61, 75, 0.9)] * 3
-    if target == "returned":
+    if target in ("returned", "bag_returned"):
         positions += [approach] * 2 + [(61, 75, 0.9)] * 10
     elif target == "returned_after_occlusion":
         positions += [approach] * 2 + [(0, 0, 0.1)] + [(61, 75, 0.9)] * 9
@@ -238,6 +240,10 @@ def test_temporal_hand_motion_discriminates_concealment_targets(target):
         positions += [approach] * 2 + [(71, 142, 0.52 if target == "visibility_drop" else 0.9)] * 10
     elif target == "inspected":
         positions += [(100, 76, 0.9)] * 12
+    elif target == "bag_withdrawal":
+        positions += [(135, 93, 0.9)] * 2 + [(121, 77, 0.9)] * 10
+    elif target == "single_bag_contact":
+        positions += [approach] + [(101, 107, 0.9)] * 10
     else:
         positions += [approach] * 4 + [(0, 0, 0.12)] * 7
     hits = []
@@ -245,9 +251,24 @@ def test_temporal_hand_motion_discriminates_concealment_targets(target):
         points[9] = wrist
         hits += detector.update([person], [shelf], detections, {1: points}, sample * 0.12)
     expected = "clothing" if target in ("quick_tuck", "visibility_drop") else target
+    if target == "bag_withdrawal":
+        expected = "bag"
     assert [state.target for _, state, _ in hits] == ([expected] if expected in ("clothing", "bag") else [])
     if target == "quick_tuck":
         assert hits[0][1].withdrawn
+
+
+def test_weak_person_detection_preserves_only_the_matching_track():
+    from app.pipeline.tracker.bytetrack import ByteTracker
+
+    tracker = ByteTracker()
+    left, right = (20, 20, 70, 100), (75, 20, 125, 100)
+    initial = tracker.update(None, [[*left, 0.9], [*right, 0.8]], 0.0)
+    left_id, right_id = [track.track_id for track in initial.tracks]
+    result = tracker.update(None, [[*left, 0.3], [*left, 0.9], [*right, 0.25],
+                                   [160, 20, 210, 100, 0.27]], 0.1)
+    assert [track.track_id for track in result.tracks] == [left_id, right_id]
+    assert tracker.update(None, [[*right, 0.25]], 1.2).tracks == []
 
 
 def test_live_api_requires_an_organization_key_when_auth_is_enabled(client, monkeypatch):

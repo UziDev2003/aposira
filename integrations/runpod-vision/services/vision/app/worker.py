@@ -330,6 +330,7 @@ class VisionWorker:
             last_progress = last_preview = -1.0
             zone_map = {zone.zone_id: zone for zone in zones}
             shelf_zones = [zone for zone in zones if zone.zone_type == "shelf"]
+            detect_for_tracking = getattr(detector, "detect_for_tracking", detector.detect)
             detect_shelf_items = getattr(detector, "detect_shelf_items", None)
             source_frame = 0
             while not stop.is_set():
@@ -349,7 +350,7 @@ class VisionWorker:
                     timestamp = video_epoch + (source_frame - 1) / fps
                 frame_count += 1
 
-                detections = detector.detect(frame, classes=class_ids)
+                detections = detect_for_tracking(frame, classes=class_ids)
                 tracking_result = tracker.update(frame, [item for item in detections if item.class_id == 0], timestamp)
                 if detect_shelf_items and shelf_zones and sus_detector is not None:
                     detections = detect_shelf_items(frame, tracking_result.tracks, shelf_zones, class_ids, detections)

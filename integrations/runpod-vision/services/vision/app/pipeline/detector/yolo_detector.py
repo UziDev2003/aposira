@@ -76,17 +76,27 @@ class YOLODetector:
         self.class_names = self.model.names
 
     def detect(self, frame: np.ndarray, classes: Optional[List[int]] = None) -> List[Detection]:
+        return self._detect(frame, classes, self.confidence_threshold)
+
+    def detect_for_tracking(self, frame: np.ndarray, classes: List[int]) -> List[Detection]:
+        # Weak person detections can maintain an existing track during occlusion.
+        # Products and bags still require the configured detection confidence.
+        detections = self._detect(frame, classes, min(self.confidence_threshold, 0.2))
+        return [item for item in detections if item.class_id == self.PERSON_CLASS_ID
+                or item.confidence >= self.confidence_threshold]
+
+    def _detect(self, frame, classes, confidence):
         if classes is None:
             classes = [self.PERSON_CLASS_ID]
 
         start_time = time.perf_counter()
-        results = self._predict(frame, classes)
+        results = self._predict(frame, classes, confidence=confidence)
         self.inference_times.append(time.perf_counter() - start_time)
         self.frame_count += 1
         return self._parse_result(results[0]) if results else []
 
-    def _predict(self, frames, classes, max_det=100):
-        return self.model(frames, conf=self.confidence_threshold, iou=self.iou_threshold,
+    def _predict(self, frames, classes, max_det=100, confidence=None):
+        return self.model(frames, conf=self.confidence_threshold if confidence is None else confidence, iou=self.iou_threshold,
                           classes=classes, verbose=False, device=self.device, max_det=max_det)
 
     def _parse_result(self, result, left=0, top=0) -> List[Detection]:

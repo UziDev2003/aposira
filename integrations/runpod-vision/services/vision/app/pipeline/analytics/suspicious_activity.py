@@ -762,7 +762,7 @@ class PossibleConcealmentDetector:
             and y1 - height * 0.1 <= item.center[1] <= y2
         ]
 
-        def at_body(item):
+        def destination(item):
             ix, iy = item.center
             torso = (x1 + width * 0.15 <= ix <= x2 - width * 0.15
                      and y1 + height * 0.27 <= iy <= y1 + height * 0.88)
@@ -772,7 +772,9 @@ class PossibleConcealmentDetector:
                 and bag.bbox[0] <= ix <= bag.bbox[2] and bag.bbox[1] <= iy <= bag.bbox[3]
                 for bag in bags
             )
-            return torso or carried_bag
+            if carried_bag:
+                return "bag"
+            return "body" if torso else ""
 
         candidates = [state for state in candidates
                       if ts - state["seen"] <= max(4.0, self.config.min_hidden_seconds + 1.0)]
@@ -806,11 +808,14 @@ class PossibleConcealmentDetector:
             if matched_index is not None:
                 item = available[matched_index]
                 displacement = self._distance(item.center, state["first_center"])
-                if at_body(item) and displacement >= max(5.0, width * 0.15):
+                target = destination(item)
+                if target and displacement >= max(5.0, width * 0.15):
                     state["approached"] = True
+                    state["target"] = target
                     state["origin_clear"] |= not near_origin
                 elif displacement < max(5.0, width * 0.18):
                     state["approached"] = False
+                    state["target"] = ""
                 state.update(last_center=item.center, seen=ts, hidden_since=None, hidden_frames=0)
                 state["observations"] += 1
                 state["confidence"] = max(state["confidence"], float(item.confidence))
@@ -833,7 +838,7 @@ class PossibleConcealmentDetector:
         for item in sorted(unmatched, key=lambda item: self._distance(item.center, track.center)):
             if len(tracked) >= 6:
                 break
-            if at_body(item):
+            if destination(item):
                 continue
             shelf = next((zone for zone in shelves if zone.contains_point(item.center)), None)
             if shelf is None:
@@ -841,7 +846,8 @@ class PossibleConcealmentDetector:
             tracked.append({
                 "class_id": item.class_id, "item": item.class_name, "shelf": shelf.zone_id,
                 "first_center": item.center, "last_center": item.center, "observations": 1,
-                "seen": ts, "approached": False, "origin_clear": False, "hidden_since": None, "hidden_frames": 0,
+                "seen": ts, "approached": False, "target": "", "origin_clear": False,
+                "hidden_since": None, "hidden_frames": 0,
                 "confidence": float(item.confidence),
             })
         return tracked, ready
@@ -871,8 +877,9 @@ class PossibleConcealmentDetector:
                     severity=Severity.HIGH, confidence=min(float(track.confidence), state["confidence"]),
                     track_id=track.track_id, zone_id=state["shelf"], zone_name=state["shelf"],
                     camera_id=camera_id, timestamp=ts,
-                    message=f"Possible concealment: person #{track.track_id}'s {state['item']} moved from a shelf toward a bag/torso and became obscured. Review the video.",
-                    evidence={"item_class": state["item"], "shelf_zone": state["shelf"],
+                    message=f"Possible concealment: person #{track.track_id}'s {state['item']} moved from a shelf toward their {state['target']} and became obscured. Review the video.",
+                    evidence={"evidence_type": "visible_item_trajectory", "target": state["target"],
+                              "item_visually_tracked": True, "item_class": state["item"], "shelf_zone": state["shelf"],
                               "observed_frames": state["observations"],
                               "hidden_frames": state["hidden_frames"], "hidden_seconds": hidden_seconds,
                               "first_item_position": state["first_center"],
@@ -1155,7 +1162,9 @@ class SuspiciousActivityDetector:
                         message=f"Possible concealment: hand moved from a shelf into the {transfer.target} area. Review the video.",
                         evidence={"evidence_type": "shelf_to_body_motion", "target": transfer.target,
                                   "item_visually_tracked": False, "hand": "left" if wrist_id == 9 else "right",
-                                  "shelf_observations": transfer.samples, "contact_observations": transfer.contact_samples,
+                                  "shelf_observations": transfer.samples,
+                                  "contact_observations": (transfer.bag_samples if transfer.target == "bag"
+                                                           else transfer.contact_samples),
                                   "hand_occluded": transfer.occluded, "wrist_visibility_dropped": transfer.visibility_dropped,
                                   "hand_returned_to_view": transfer.withdrawn,
                                   "requires_review": True},

@@ -19,6 +19,8 @@ class HandTransfer:
     contact_samples: int = 0
     last_contact: tuple[float, float] | None = None
     last_contact_at: float = 0.0
+    bag_samples: int = 0
+    last_bag_at: float = 0.0
     occluded: bool = False
     visibility_dropped: bool = False
     withdrawn: bool = False
@@ -41,10 +43,11 @@ class ConcealmentMotion:
         x1, y1, x2, y2 = bbox
         for bag in bags:
             bx, by = bag.center
-            if not (x1 - scale <= bx <= x2 + scale and y1 <= by <= y2 + scale * 0.2):
+            if not (x1 - scale <= bx <= x2 + scale and y1 <= by <= y2 + scale * 0.4):
                 continue
             left, top, right, bottom = bag.bbox
-            if left <= x <= right and top <= y <= bottom:
+            # The opening can sit just above the visible fabric of the bag.
+            if left <= x <= right and top - min(scale * 0.18, (bottom - top) * 0.3) <= y <= bottom:
                 return True
         return False
 
@@ -105,6 +108,8 @@ class ConcealmentMotion:
                                 state.contact_at = ts
                             if target == "bag":
                                 state.target = "bag"
+                                state.bag_samples += 1
+                                state.last_bag_at = ts
                             state.contact_samples += 1
                             state.contact_confidence = max(state.contact_confidence, visibility)
                             state.last_contact = wrist
@@ -117,13 +122,21 @@ class ConcealmentMotion:
                             jump = hypot(x - state.last_contact[0], y - state.last_contact[1])
                             state.visibility_dropped |= (jump > torso * 0.65
                                                         and visibility <= state.contact_confidence - 0.15)
-                        if shelf or not (state.occluded or state.visibility_dropped) or state.contact_samples < 2:
+                        bag_contact = state.bag_samples >= 2 and (state.withdrawn or ts - state.last_bag_at <= 0.45)
+                        if shelf or state.contact_samples < 2 or not (
+                            bag_contact or state.occluded or state.visibility_dropped
+                        ):
                             self._hands.pop(key, None)
                             continue
                         state.withdrawn = True
                 if state and state.target and ts - state.contact_at >= 0.65:
-                    if state.contact_samples >= 3 or ((state.occluded or state.visibility_dropped)
-                                                     and state.contact_samples >= 2):
+                    if state.target == "bag":
+                        confirmed = state.bag_samples >= 2 and (state.withdrawn or state.occluded
+                                                               or state.bag_samples >= 3)
+                    else:
+                        confirmed = state.contact_samples >= 3 or ((state.occluded or state.visibility_dropped)
+                                                                  and state.contact_samples >= 2)
+                    if confirmed:
                         self._hands.pop(key, None)
                         hits.append((track, state, wrist_id))
         return hits
