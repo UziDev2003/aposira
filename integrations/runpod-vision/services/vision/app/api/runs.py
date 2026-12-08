@@ -3,16 +3,20 @@ from __future__ import annotations
 
 import logging
 import os
+import asyncio
+import struct
 import tempfile
+import time
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from apocore.database import get_db
+from apocore.database import get_db, get_session_factory
 from apocore.tenancy import Scope, resolve_scope, resolve_scope_optional
 
 from app.api.deps import pick_branch, pick_organization
@@ -29,7 +33,7 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
 @router.get("/live/capabilities", summary="Check live Vision compatibility")
 def live_capabilities():
-    return {"live_version": 1, "max_upload_bytes": MAX_UPLOAD_BYTES}
+    return {"live_version": 1, "max_upload_bytes": MAX_UPLOAD_BYTES, "preview_stream": True}
 
 
 @router.post("/upload", response_model=RunStartResponse, status_code=202)
@@ -230,6 +234,29 @@ def preview_run(run_id: str, scope: Scope = Depends(resolve_scope), db: Session 
     if preview is None:
         raise HTTPException(404, "No preview frame available for this run")
     return Response(preview[1], media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/{run_id}/preview/stream", summary="Stream length-prefixed JPEG preview frames")
+def stream_preview(run_id: str, scope: Scope = Depends(resolve_scope)):
+    with get_session_factory()() as session:
+        get_run(run_id, scope, session)
+
+    async def frames():
+        previous = 0
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            preview = worker.preview(run_id)
+            if preview is not None and preview[0] != previous:
+                previous, jpeg = preview
+                yield struct.pack("!I", len(jpeg)) + jpeg
+            if not worker.is_active(run_id):
+                return
+            await asyncio.sleep(0.045)
+
+    return StreamingResponse(
+        frames(), media_type="application/octet-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/{run_id}/stop", status_code=202)

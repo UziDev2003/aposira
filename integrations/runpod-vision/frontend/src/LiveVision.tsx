@@ -11,7 +11,7 @@ type Feed = {
   run: Run; events: VisionEvent[]; after: number; more: boolean; preview_frame: number | null;
   diagnostics: { stage: string; frame: number; message: string }[];
 };
-type Connection = { root: string; key: string; maxUpload: number };
+type Connection = { root: string; key: string; maxUpload: number; previewStream: boolean };
 
 async function visionRequest(connection: Connection, scope: Record<string, string>, path: string, options: RequestInit = {}) {
   const headers = new Headers(options.headers);
@@ -19,7 +19,8 @@ async function visionRequest(connection: Connection, scope: Record<string, strin
   if (connection.key) headers.set('X-API-Key', connection.key);
   if (typeof options.body === 'string') headers.set('Content-Type', 'application/json');
   let response: Response;
-  const timeout = AbortSignal.timeout(path.endsWith('/preview') ? 3000 : path === '/runs/upload' ? 180_000 : 12_000);
+  const timeout = AbortSignal.timeout(path.endsWith('/preview/stream') ? 36_000 :
+    path.endsWith('/preview') ? 3000 : path === '/runs/upload' ? 180_000 : 12_000);
   try {
     response = await fetch(`${connection.root}/api/v1${path}`, {
       ...options, headers, cache: 'no-store', redirect: 'error',
@@ -35,6 +36,35 @@ async function visionRequest(connection: Connection, scope: Record<string, strin
     throw new Error(typeof message === 'string' ? message : `Vision returned HTTP ${response.status}`);
   }
   return response;
+}
+
+async function readPreviewFrames(body: ReadableStream<Uint8Array>, show: (frame: Blob) => void) {
+  const reader = body.getReader();
+  let pending = new Uint8Array();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      const bytes = new Uint8Array(pending.length + value.length);
+      bytes.set(pending);
+      bytes.set(value, pending.length);
+      const view = new DataView(bytes.buffer);
+      let offset = 0;
+      let latest: Uint8Array<ArrayBuffer> | undefined;
+      while (offset + 4 <= bytes.length) {
+        const length = view.getUint32(offset);
+        if (!length || length > 2_000_000) throw new Error('Invalid Vision preview frame');
+        if (offset + 4 + length > bytes.length) break;
+        latest = bytes.slice(offset + 4, offset + 4 + length);
+        offset += 4 + length;
+      }
+      pending = bytes.slice(offset);
+      if (latest) show(new Blob([latest], { type: 'image/jpeg' }));
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
 }
 
 export function LiveVision({ organization, branch, notify }: {
@@ -84,18 +114,36 @@ export function LiveVision({ organization, branch, notify }: {
     let frame = 0;
     let objectUrl = '';
     let previewPending = false;
+    let streamStarted = false;
+    let finished = false;
+    let streamFrameAt = 0;
     let announce = announceInitial.current;
     let timer: ReturnType<typeof setTimeout>;
+    let reconnect: ReturnType<typeof setTimeout>;
+    function showPreview(image: Blob) {
+      if (controller.signal.aborted) return;
+      const oldUrl = objectUrl;
+      objectUrl = URL.createObjectURL(image);
+      setPreview(objectUrl);
+      if (oldUrl) URL.revokeObjectURL(oldUrl);
+    }
+    async function streamPreview() {
+      try {
+        const response = await visionRequest(connection!, headers, `${path}/preview/stream`, { signal: controller.signal });
+        if (response.body) await readPreviewFrames(response.body, image => {
+          streamFrameAt = Date.now();
+          showPreview(image);
+        });
+      } catch { /* Continue with snapshots while the live connection is retried. */ }
+      if (!controller.signal.aborted && !finished) reconnect = setTimeout(streamPreview, 350);
+    }
     async function updatePreview(previewFrame: number) {
       previewPending = true;
+      const started = Date.now();
       try {
         const jpeg = await visionRequest(connection!, headers, `${path}/preview`, { signal: controller.signal });
         const image = await jpeg.blob();
-        if (controller.signal.aborted) return;
-        const oldUrl = objectUrl;
-        objectUrl = URL.createObjectURL(image);
-        setPreview(objectUrl);
-        if (oldUrl) URL.revokeObjectURL(oldUrl);
+        if (streamFrameAt <= started) showPreview(image);
         frame = previewFrame;
       } catch { /* Retry the image on the next poll without delaying alerts. */ }
       finally { previewPending = false; }
@@ -133,7 +181,13 @@ export function LiveVision({ organization, branch, notify }: {
           }
         }
         announce = true;
-        if (!previewPending && next.preview_frame && next.preview_frame !== frame) void updatePreview(next.preview_frame);
+        finished = next.run.status !== 'running';
+        if (!streamStarted && !finished && connection!.previewStream) {
+          streamStarted = true;
+          void streamPreview();
+        }
+        if (!previewPending && next.preview_frame && next.preview_frame !== frame &&
+            (finished || Date.now() - streamFrameAt > 2000)) void updatePreview(next.preview_frame);
         if (next.more) delay = 0;
         else if (next.run.status !== 'running') return;
       } catch (problem) {
@@ -148,6 +202,7 @@ export function LiveVision({ organization, branch, notify }: {
     return () => {
       controller.abort();
       clearTimeout(timer);
+      clearTimeout(reconnect);
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [connection, organization, branch, runId]);
@@ -164,11 +219,12 @@ export function LiveVision({ organization, branch, notify }: {
       if ((target.protocol !== 'https:' && !(localhost && target.protocol === 'http:')) || target.username || target.password || target.search || target.hash) {
         throw new Error('Enter an HTTPS Vision API base URL without credentials or query parameters.');
       }
-      const next = { root: target.href.replace(/\/+$/, '').replace(/\/api\/v1$/, ''), key: key.trim(), maxUpload: 0 };
+      const next = { root: target.href.replace(/\/+$/, '').replace(/\/api\/v1$/, ''), key: key.trim(), maxUpload: 0, previewStream: false };
       const response = await visionRequest(next, scope, '/runs/live/capabilities');
       const capabilities = await response.json();
       if (capabilities.live_version !== 1) throw new Error('Start the updated Vision API on the Pod and use its HTTP API port.');
       next.maxUpload = capabilities.max_upload_bytes;
+      next.previewStream = capabilities.preview_stream === true;
       const responseRuns = await visionRequest(next, scope, '/runs?limit=20');
       const recent: Run[] = (await responseRuns.json()).data;
       localStorage.setItem('aposira.vision.url', next.root);

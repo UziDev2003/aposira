@@ -1,6 +1,7 @@
 """Exercise the upload worker and alert feed without a GPU."""
 from __future__ import annotations
 
+import struct
 from threading import Event
 from types import SimpleNamespace
 
@@ -55,13 +56,15 @@ def test_concealment_is_visible_before_the_upload_finishes(client, monkeypatch, 
             assert {0, 24, 39} <= set(classes)
             self.frames += 1
             person = SimpleNamespace(class_id=0, bbox=(60, 20, 100, 100))
+            other_bottle = SimpleNamespace(class_id=39, class_name="bottle", confidence=0.9,
+                                           center=(36, 58), bbox=(33, 54, 39, 62))
             if self.frames > 4:
-                return [person]
+                return [person, other_bottle]
             x = 48 if self.frames <= 2 else 78
             bottle = SimpleNamespace(class_id=39, class_name="bottle", confidence=0.9,
                                      center=(x, 58), bbox=(x - 3, 54, x + 3, 62))
             bag = SimpleNamespace(class_id=24, center=(81, 69), bbox=(72, 52, 90, 86))
-            return [person, bottle, bag]
+            return [person, bottle, bag, other_bottle]
 
     def build(zones, _options, store):
         def track(_frame, persons, timestamp):
@@ -123,6 +126,71 @@ def test_concealment_is_visible_before_the_upload_finishes(client, monkeypatch, 
     assert closed.wait(2)
     final_events = client.get(f"{path}/live", headers=SCOPE).json()["events"]
     assert next(item for item in final_events if item["alert_id"] == alerts[0]["alert_id"])["acknowledged_at"]
+    preview_stream = client.get(f"{path}/preview/stream", headers=SCOPE)
+    assert preview_stream.status_code == 200
+    assert struct.unpack("!I", preview_stream.content[:4])[0] == len(preview_stream.content) - 4
+    assert preview_stream.content[4:6] == b"\xff\xd8"
+
+
+def test_return_to_shelf_does_not_raise_concealment():
+    from app.pipeline.analytics.suspicious_activity import CooldownTracker, PossibleConcealmentDetector
+    from app.pipeline.utils.config_schema import PossibleConcealmentConfig
+
+    detector = PossibleConcealmentDetector(PossibleConcealmentConfig())
+    cooldowns = CooldownTracker()
+    person = SimpleNamespace(track_id=1, confidence=0.9, bbox=(60, 20, 100, 100), center=(80, 60))
+    shelf = SimpleNamespace(zone_type="shelf", zone_id="test-shelf", contains_point=lambda point: point[0] < 60)
+    positions = [48, 48, 78, 78] + [48] * 15
+    for index, x in enumerate(positions):
+        item = SimpleNamespace(class_id=39, class_name="bottle", confidence=0.9, center=(x, 58))
+        assert detector.update([person], {"shelf": shelf}, [item], index / 10, cooldowns, CAMERA_ID) == []
+
+
+def test_latest_capture_discards_queued_frames():
+    from app.pipeline.stream.latest_capture import LatestCapture
+
+    release_burst, drained, finish, closed, preview_ready = (Event() for _ in range(5))
+
+    class Camera:
+        position = 0
+
+        def isOpened(self):
+            return True
+
+        def read(self):
+            self.position += 1
+            if self.position == 2:
+                assert release_burst.wait(4)
+            if self.position == 13:
+                drained.set()
+                assert finish.wait(4)
+                return False, None
+            return True, self.position
+
+        def release(self):
+            closed.set()
+
+    cv2 = SimpleNamespace(VideoCapture=lambda *_: Camera(), CAP_FFMPEG=0,
+                          CAP_PROP_OPEN_TIMEOUT_MSEC=1, CAP_PROP_READ_TIMEOUT_MSEC=2)
+    stop = Event()
+    published = []
+    def publish(index, _timestamp, _frame):
+        published.append(index)
+        preview_ready.set()
+
+    capture = LatestCapture(cv2, "rtsp://test", stop, publish)
+    try:
+        assert capture.next(0)[0] == 1
+        assert preview_ready.wait(4) and published == [1]
+        release_burst.set()
+        assert drained.wait(4)
+        assert capture.next(1)[0] == 12
+    finally:
+        stop.set()
+        release_burst.set()
+        finish.set()
+        capture.release()
+    assert closed.is_set()
 
 
 def test_live_api_requires_an_organization_key_when_auth_is_enabled(client, monkeypatch):

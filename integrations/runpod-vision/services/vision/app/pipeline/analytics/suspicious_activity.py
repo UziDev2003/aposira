@@ -741,88 +741,146 @@ class UnattendedCheckoutDetector:
 
 
 class PossibleConcealmentDetector:
-    """Review a visible shelf item moving toward a bag/torso and becoming obscured."""
+    """Follow nearby shelf items separately through brief gaps and body occlusion."""
+    BAG_CLASSES = {24, 25, 26, 28}
+
     def __init__(self, config):
         self.config = config
         self.tracks = {}
 
+    @staticmethod
+    def _distance(first, second):
+        return ((first[0] - second[0]) ** 2 + (first[1] - second[1]) ** 2) ** 0.5
+
+    def _follow(self, track, candidates, detections, bags, shelves, ts):
+        x1, y1, x2, y2 = track.bbox
+        width, height = max(x2 - x1, 1), max(y2 - y1, 1)
+        margin = max(10, width * 0.65)
+        available = [
+            item for item in detections
+            if x1 - margin <= item.center[0] <= x2 + margin
+            and y1 - height * 0.1 <= item.center[1] <= y2
+        ]
+
+        def at_body(item):
+            ix, iy = item.center
+            torso = (x1 + width * 0.15 <= ix <= x2 - width * 0.15
+                     and y1 + height * 0.27 <= iy <= y1 + height * 0.88)
+            carried_bag = any(
+                x1 - margin <= bag.center[0] <= x2 + margin
+                and y1 <= bag.center[1] <= y2
+                and bag.bbox[0] <= ix <= bag.bbox[2] and bag.bbox[1] <= iy <= bag.bbox[3]
+                for bag in bags
+            )
+            return torso or carried_bag
+
+        candidates = [state for state in candidates
+                      if ts - state["seen"] <= max(4.0, self.config.min_hidden_seconds + 1.0)]
+        pairs = []
+        for candidate_index, state in enumerate(candidates):
+            # Once an item reaches the torso, a similar product back on the
+            # shelf should not take over the missing object's track.
+            gate = max(7.0, width * (0.35 if state["approached"] else 0.95))
+            for item_index, item in enumerate(available):
+                if item.class_id != state["class_id"]:
+                    continue
+                distance = self._distance(item.center, state["last_center"])
+                if distance <= gate:
+                    pairs.append((distance, candidate_index, item_index))
+        matches = {}
+        used = set()
+        for _, candidate_index, item_index in sorted(pairs):
+            if candidate_index not in matches and item_index not in used:
+                matches[candidate_index] = item_index
+                used.add(item_index)
+
+        tracked = []
+        ready = []
+        for candidate_index, state in enumerate(candidates):
+            matched_index = matches.get(candidate_index)
+            near_origin = any(
+                item.class_id == state["class_id"]
+                and self._distance(item.center, state["first_center"]) <= max(4.0, width * 0.12)
+                for item in available
+            )
+            if matched_index is not None:
+                item = available[matched_index]
+                displacement = self._distance(item.center, state["first_center"])
+                if at_body(item) and displacement >= max(5.0, width * 0.15):
+                    state["approached"] = True
+                    state["origin_clear"] |= not near_origin
+                elif displacement < max(5.0, width * 0.18):
+                    state["approached"] = False
+                state.update(last_center=item.center, seen=ts, hidden_since=None, hidden_frames=0)
+                state["observations"] += 1
+                state["confidence"] = max(state["confidence"], float(item.confidence))
+            elif state["approached"] and state["observations"] >= self.config.min_observation_frames:
+                if state["origin_clear"] and near_origin:
+                    continue
+                if state["hidden_since"] is None:
+                    state["hidden_since"] = ts
+                state["hidden_frames"] += 1
+                hidden_seconds = ts - state["hidden_since"]
+                if (hidden_seconds >= self.config.min_hidden_seconds
+                        and state["hidden_frames"] >= self.config.confirmation_frames):
+                    ready.append((state, hidden_seconds))
+                    continue
+            elif ts - state["seen"] > 0.7:
+                continue
+            tracked.append(state)
+
+        unmatched = [item for index, item in enumerate(available) if index not in used]
+        for item in sorted(unmatched, key=lambda item: self._distance(item.center, track.center)):
+            if len(tracked) >= 6:
+                break
+            if at_body(item):
+                continue
+            shelf = next((zone for zone in shelves if zone.contains_point(item.center)), None)
+            if shelf is None:
+                continue
+            tracked.append({
+                "class_id": item.class_id, "item": item.class_name, "shelf": shelf.zone_id,
+                "first_center": item.center, "last_center": item.center, "observations": 1,
+                "seen": ts, "approached": False, "origin_clear": False, "hidden_since": None, "hidden_frames": 0,
+                "confidence": float(item.confidence),
+            })
+        return tracked, ready
+
     def update(self, tracks, zones, detections, ts, cooldowns, camera_id):
         if not self.config.enabled:
             return []
-        active_ids = {track.track_id for track in tracks}
-        self.tracks = {key: state for key, state in self.tracks.items()
-                       if key[0] != camera_id or key[1] in active_ids}
+        self.tracks = {key: value for key, value in self.tracks.items()
+                       if key[0] != camera_id or ts - value[0] <= 0.75}
         shelves = [zone for zone in zones.values() if zone.zone_type == "shelf"]
-        bags = [item for item in detections if item.class_id in (24, 25, 26)]
-        items = [item for item in detections if item.class_id not in (0, 24, 25, 26)]
+        if not shelves:
+            return []
+        bags = [item for item in detections if item.class_id in self.BAG_CLASSES]
+        items = [item for item in detections if item.class_id != 0 and item.class_id not in self.BAG_CLASSES]
         results = []
         for track in tracks:
             key = (camera_id, track.track_id)
-            state = self.tracks.get(key)
-            x1, y1, x2, y2 = track.bbox
-            width, height = max(x2 - x1, 1), max(y2 - y1, 1)
-            nearby = [item for item in items
-                      if x1 - width * 0.5 <= item.center[0] <= x2 + width * 0.5
-                      and y1 <= item.center[1] <= y2]
-            if state:
-                nearby = [item for item in nearby if item.class_id == state["class_id"]]
-            if nearby:
-                target = state["last_center"] if state else track.center
-                item = min(nearby, key=lambda obj: (obj.center[0] - target[0]) ** 2
-                           + (obj.center[1] - target[1]) ** 2)
-                ix, iy = item.center
-                torso = (x1 + width * 0.2 <= ix <= x2 - width * 0.2
-                         and y1 + height * 0.3 <= iy <= y1 + height * 0.85)
-                at_bag = any(bag.bbox[0] <= ix <= bag.bbox[2]
-                             and bag.bbox[1] <= iy <= bag.bbox[3] for bag in bags)
-                if state is None:
-                    shelf = next((zone for zone in shelves if zone.contains_point(item.center)), None)
-                    if shelf is None or torso or at_bag:
-                        continue
-                    state = {"class_id": item.class_id, "item": item.class_name,
-                             "shelf": shelf.zone_id, "first_center": item.center,
-                             "last_center": item.center, "observations": 0,
-                             "approached": False, "hidden_since": None,
-                             "hidden_frames": 0, "emitted": False,
-                             "confidence": min(float(track.confidence), float(item.confidence))}
-                    self.tracks[key] = state
-                displacement = ((ix - state["first_center"][0]) ** 2
-                                + (iy - state["first_center"][1]) ** 2) ** 0.5
-                state["observations"] += 1
-                state["last_center"] = item.center
-                state["approached"] = (torso or at_bag) and displacement >= width * 0.15
-                state["hidden_since"] = None
-                state["hidden_frames"] = 0
-                continue
-            if not state or not state["approached"] or state["emitted"]:
-                continue
-            if state["observations"] < self.config.min_observation_frames:
-                continue
-            if state["hidden_since"] is None:
-                state["hidden_since"] = ts
-            state["hidden_frames"] += 1
-            hidden_seconds = ts - state["hidden_since"]
-            if (hidden_seconds < self.config.min_hidden_seconds
-                    or state["hidden_frames"] < self.config.confirmation_frames):
-                continue
-            if not cooldowns.can_emit("possible_concealment", key, ts, self.config.cooldown_seconds):
-                continue
-            state["emitted"] = True
-            results.append(SuspiciousActivity(
-                activity_id=f"{camera_id}_concealment_{track.track_id}_{int(ts * 1000)}",
-                activity_type=ActivityType.POSSIBLE_CONCEALMENT,
-                severity=Severity.HIGH, confidence=state["confidence"],
-                track_id=track.track_id, zone_id=state["shelf"], zone_name=state["shelf"],
-                camera_id=camera_id, timestamp=ts,
-                message=f"Possible concealment: person #{track.track_id}'s {state['item']} moved from a shelf toward a bag/torso and became obscured. Review the video.",
-                evidence={"item_class": state["item"], "shelf_zone": state["shelf"],
-                          "observed_frames": state["observations"],
-                          "hidden_frames": state["hidden_frames"], "hidden_seconds": hidden_seconds,
-                          "first_item_position": state["first_center"],
-                          "last_item_position": state["last_center"],
-                          "person_still_tracked": True, "requires_review": True},
-                rule_violations=["possible_concealment:shelf_item_to_body_then_obscured"],
-            ))
+            _, candidates = self.tracks.get(key, (ts, []))
+            tracked, ready = self._follow(track, candidates, items, bags, shelves, ts)
+            self.tracks[key] = (ts, tracked)
+            for state, hidden_seconds in ready:
+                if not cooldowns.can_emit("possible_concealment", key, ts, self.config.cooldown_seconds):
+                    break
+                results.append(SuspiciousActivity(
+                    activity_id=f"{camera_id}_concealment_{track.track_id}_{int(ts * 1000)}",
+                    activity_type=ActivityType.POSSIBLE_CONCEALMENT,
+                    severity=Severity.HIGH, confidence=min(float(track.confidence), state["confidence"]),
+                    track_id=track.track_id, zone_id=state["shelf"], zone_name=state["shelf"],
+                    camera_id=camera_id, timestamp=ts,
+                    message=f"Possible concealment: person #{track.track_id}'s {state['item']} moved from a shelf toward a bag/torso and became obscured. Review the video.",
+                    evidence={"item_class": state["item"], "shelf_zone": state["shelf"],
+                              "observed_frames": state["observations"],
+                              "hidden_frames": state["hidden_frames"], "hidden_seconds": hidden_seconds,
+                              "first_item_position": state["first_center"],
+                              "last_item_position": state["last_center"],
+                              "person_still_tracked": True, "requires_review": True},
+                    rule_violations=["possible_concealment:shelf_item_to_body_then_obscured"],
+                ))
+                break
         return results
 
 

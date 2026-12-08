@@ -24,6 +24,7 @@ from apocore.settings import get_settings
 
 from app.pipeline.alerts.event_store import EventStore
 from app.pipeline.alerts.run_store import RunStore
+from app.pipeline.stream.latest_capture import LatestCapture
 
 logger = logging.getLogger("aposira.vision.worker")
 
@@ -31,7 +32,7 @@ logger = logging.getLogger("aposira.vision.worker")
 CONFIG_DIR = Path(__file__).resolve().parent / "config"
 
 # Person, carry bags and common merchandise classes in the default COCO model.
-DEFAULT_CLASSES = "0,24,25,26,28,39,41,44,46,47,49,53,63,67,73,76,77"
+DEFAULT_CLASSES = "0,24,25,26,28,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,63,67,73,76,77"
 
 
 class CameraBusy(RuntimeError):
@@ -168,6 +169,10 @@ class VisionWorker:
         with self._lock:
             return self._previews.get(run_id)
 
+    def is_active(self, run_id: str) -> bool:
+        with self._lock:
+            return run_id in self._stops
+
     def stop(self, run_id: str) -> bool:
         with self._lock:
             signal = self._stops.get(run_id)
@@ -239,6 +244,8 @@ class VisionWorker:
             run_id=run_id,
         )
         capture = None
+        live_capture = None
+        overlay = (0.0, ())
         frame_count = total_frames = 0
         live_source = options.get("source_type") == "rtsp"
         diagnostics: dict[str, float] = {}
@@ -255,6 +262,13 @@ class VisionWorker:
             # Imported inside the guard so a missing inference stack marks the
             # run as failed instead of leaving it stuck on "running".
             import cv2
+
+            if live_source:
+                def publish_live(index, captured, frame):
+                    overlay_time, boxes = overlay
+                    self._publish_preview(cv2, run_id, index, frame, boxes if captured - overlay_time < 0.25 else ())
+
+                live_capture = LatestCapture(cv2, source, stop, publish_live)
 
             zones = load_zones_from_db(session, organization_id, branch_id)
             if not zones:
@@ -274,20 +288,16 @@ class VisionWorker:
             if not any(zone.zone_type == "shelf" for zone in zones):
                 report("shelf_zone", "Add a shelf zone where shoppers stand to enable possible concealment alerts.")
 
-            if live_source:
-                capture = cv2.VideoCapture(source, cv2.CAP_FFMPEG, [
-                    cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 6000,
-                    cv2.CAP_PROP_READ_TIMEOUT_MSEC, 6000,
-                ])
-            else:
+            fps = 25.0
+            if live_capture is None:
                 capture = cv2.VideoCapture(source)
-            if not capture.isOpened():
-                raise RuntimeError("Could not open the source. Check the video codec or camera connectivity from the pod.")
-
-            count = capture.get(cv2.CAP_PROP_FRAME_COUNT)
-            total_frames = int(count) if not live_source and math.isfinite(count) and count > 0 else 0
-            fps = capture.get(cv2.CAP_PROP_FPS)
-            fps = fps if math.isfinite(fps) and fps > 0 else 25.0
+                if not capture.isOpened():
+                    raise RuntimeError("Could not open the video. Check its format and codec.")
+                count = capture.get(cv2.CAP_PROP_FRAME_COUNT)
+                total_frames = int(count) if math.isfinite(count) and count > 0 else 0
+                read_fps = capture.get(cv2.CAP_PROP_FPS)
+                if math.isfinite(read_fps) and read_fps > 0:
+                    fps = read_fps
             run_store.update(run_id, frame=0, total=total_frames, status="running")
             session.commit()
 
@@ -301,22 +311,30 @@ class VisionWorker:
             video_epoch = time.time()
             last_progress = last_preview = -1.0
             zone_map = {zone.zone_id: zone for zone in zones}
+            shelf_zones = [zone for zone in zones if zone.zone_type == "shelf"]
+            detect_shelf_items = getattr(detector, "detect_shelf_items", None)
+            source_frame = 0
             while not stop.is_set():
-                ret, frame = capture.read()
-                if not ret:
-                    if stop.is_set():
+                if live_capture is not None:
+                    sample = live_capture.next(source_frame)
+                    if sample is None:
                         break
-                    if live_source:
-                        raise RuntimeError("Camera stopped delivering frames. Check the RTSP feed and restart the run.")
-                    if not frame_count:
-                        raise RuntimeError("The uploaded video did not contain a readable frame.")
-                    break
-
+                    source_frame, timestamp, captured, frame = sample
+                else:
+                    ret, frame = capture.read()
+                    if not ret:
+                        if not frame_count and not stop.is_set():
+                            raise RuntimeError("The uploaded video did not contain a readable frame.")
+                        break
+                    source_frame += 1
+                    captured = time.monotonic()
+                    timestamp = video_epoch + (source_frame - 1) / fps
                 frame_count += 1
-                timestamp = time.time() if live_source else video_epoch + (frame_count - 1) / fps
 
                 detections = detector.detect(frame, classes=class_ids)
                 tracking_result = tracker.update(frame, [item for item in detections if item.class_id == 0], timestamp)
+                if detect_shelf_items and shelf_zones and sus_detector is not None:
+                    detections = detect_shelf_items(frame, tracking_result.tracks, shelf_zones, class_ids, detections)
                 zone_analytics.update(tracking_result.tracks, timestamp)
                 heatmap.update(tracking_result.tracks, timestamp)
 
@@ -345,7 +363,7 @@ class VisionWorker:
                     )
                     bbox = track.bbox if track else None
                     alert_manager.create_from_activity(activity, camera_id, frame, bbox,
-                                                       frame_number=frame_count)
+                                                       frame_number=source_frame)
 
                 # The legacy behaviour detector still runs for backwards
                 # compatibility with the original alert set.
@@ -369,8 +387,11 @@ class VisionWorker:
                     report("behavior_detector", str(exc))
 
                 now = time.monotonic()
-                if activities or now - last_preview >= 0.4:
-                    self._publish_preview(cv2, run_id, frame_count, frame, tracking_result.tracks, activities)
+                highlighted = {activity.track_id for activity in activities}
+                boxes = tuple((track.bbox, track.track_id in highlighted) for track in tracking_result.tracks)
+                overlay = (captured, boxes)
+                if live_capture is None and (activities or now - last_preview >= 0.065):
+                    self._publish_preview(cv2, run_id, source_frame, frame, boxes)
                     last_preview = now
                 if frame_count == 1 or now - last_progress >= 0.75 or activities:
                     elapsed = max(now - start_time, 1e-3)
@@ -398,6 +419,8 @@ class VisionWorker:
             except Exception:
                 session.rollback()
         finally:
+            if live_capture is not None:
+                live_capture.release()
             if capture is not None:
                 capture.release()
             if options.get("temporary_upload"):
@@ -411,16 +434,16 @@ class VisionWorker:
                 self._stops.pop(run_id, None)
             session.close()
 
-    def _publish_preview(self, cv2, run_id, frame_number, frame, tracks, activities):
+    def _publish_preview(self, cv2, run_id, frame_number, frame, boxes):
         preview = frame.copy()
-        highlighted = {activity.track_id for activity in activities}
-        for track in tracks:
-            x1, y1, x2, y2 = map(int, track.bbox)
-            color = (20, 105, 235) if track.track_id in highlighted else (55, 170, 110)
+        for bbox, highlighted in boxes:
+            x1, y1, x2, y2 = map(int, bbox)
+            color = (20, 105, 235) if highlighted else (55, 170, 110)
             cv2.rectangle(preview, (x1, y1), (x2, y2), color, 2)
         height, width = preview.shape[:2]
-        if width > 720:
-            preview = cv2.resize(preview, (720, max(1, int(height * 720 / width))))
+        scale = min(1, 720 / max(width, height))
+        if scale < 1:
+            preview = cv2.resize(preview, (max(1, int(width * scale)), max(1, int(height * scale))))
         success, encoded = cv2.imencode(".jpg", preview, [cv2.IMWRITE_JPEG_QUALITY, 72])
         if success:
             with self._lock:

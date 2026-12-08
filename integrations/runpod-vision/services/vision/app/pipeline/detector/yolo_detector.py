@@ -38,6 +38,15 @@ class Detection:
         return (x2 - x1) * (y2 - y1)
 
 
+def _overlap(first: Detection, second: Detection) -> float:
+    left = max(first.bbox[0], second.bbox[0])
+    top = max(first.bbox[1], second.bbox[1])
+    right = min(first.bbox[2], second.bbox[2])
+    bottom = min(first.bbox[3], second.bbox[3])
+    intersection = max(0, right - left) * max(0, bottom - top)
+    return intersection / max(1, first.area + second.area - intersection)
+
+
 class YOLODetector:
     """YOLOv8-based person detector for retail analytics."""
 
@@ -71,41 +80,63 @@ class YOLODetector:
             classes = [self.PERSON_CLASS_ID]
 
         start_time = time.perf_counter()
-        results = self.model(
-            frame,
-            conf=self.confidence_threshold,
-            iou=self.iou_threshold,
-            classes=classes,
-            verbose=False,
-            device=self.device
-        )
+        results = self._predict(frame, classes)
         self.inference_times.append(time.perf_counter() - start_time)
         self.frame_count += 1
+        return self._parse_result(results[0]) if results else []
 
-        return self._parse_results(results)
+    def _predict(self, frames, classes, max_det=100):
+        return self.model(frames, conf=self.confidence_threshold, iou=self.iou_threshold,
+                          classes=classes, verbose=False, device=self.device, max_det=max_det)
 
-    def _parse_results(self, results) -> List[Detection]:
+    def _parse_result(self, result, left=0, top=0) -> List[Detection]:
+        if result.boxes is None:
+            return []
         detections = []
-        if len(results) == 0:
-            return detections
-
-        result = results[0]
-        if result.boxes is None or len(result.boxes) == 0:
-            return detections
-
-        for i in range(len(result.boxes)):
-            box = result.boxes[i]
-            x1, y1, x2, y2 = box.xyxy[0].cpu().numpy().astype(int)
-            confidence = float(box.conf[0].cpu().numpy())
-            class_id = int(box.cls[0].cpu().numpy())
-
+        for box in result.boxes.data.cpu().numpy():
+            x1, y1, x2, y2 = map(int, box[:4])
+            class_id = int(box[-1])
             detections.append(Detection(
                 class_id=class_id,
                 class_name=self.class_names.get(class_id, f"class_{class_id}"),
-                confidence=confidence,
-                bbox=(int(x1), int(y1), int(x2), int(y2))
+                confidence=float(box[-2]),
+                bbox=(x1 + left, y1 + top, x2 + left, y2 + top),
             ))
         return detections
+
+    def detect_shelf_items(self, frame, tracks, shelves, classes, detections) -> List[Detection]:
+        """Run one zoomed pass around up to two shoppers next to a shelf."""
+        object_classes = [class_id for class_id in classes if class_id != self.PERSON_CLASS_ID]
+        if not object_classes:
+            return detections
+        height, width = frame.shape[:2]
+        polygons = [np.asarray(zone.polygon, dtype=np.float32) for zone in shelves]
+        crops = []
+        for track in sorted(tracks, key=lambda person: person.confidence, reverse=True):
+            x1, y1, x2, y2 = map(int, track.bbox)
+            span = max(x2 - x1, (y2 - y1) // 2, 24)
+            center = (float((x1 + x2) / 2), float((2 * y1 + y2) / 3))
+            if not any(cv2.pointPolygonTest(polygon, center, True) >= -span for polygon in polygons):
+                continue
+            left, top = max(0, x1 - span), max(0, y1 - span // 3)
+            right, bottom = min(width, x2 + span), min(height, y2 + span // 3)
+            if right - left < 32 or bottom - top < 32:
+                continue
+            if max((right - left) / width, (bottom - top) / height) >= 0.9:
+                continue
+            crops.append((frame[top:bottom, left:right], left, top))
+            if len(crops) == 2:
+                break
+        if not crops:
+            return detections
+        results = self._predict([crop for crop, _, _ in crops], object_classes, max_det=24)
+        combined = list(detections)
+        for result, (_, left, top) in zip(results, crops):
+            for item in self._parse_result(result, left, top):
+                if not any(item.class_id == existing.class_id and _overlap(item, existing) > 0.45
+                           for existing in combined):
+                    combined.append(item)
+        return combined
 
     def get_performance_stats(self) -> Dict[str, float]:
         if not self.inference_times:

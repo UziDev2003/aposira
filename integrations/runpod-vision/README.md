@@ -2,7 +2,9 @@
 
 The retail dashboard connects directly to the Vision API on a GPU Pod. Commerce and forecasting keep their current connections. Vision stores the run history, zone definitions, alerts and acknowledgements in its own database.
 
-When the concealment rule raises a flag, the worker commits the event immediately. An open dashboard checks for new events approximately every second and shows a review banner, a frame number and an annotated preview. Use **Enable sound** during the monitoring session for an audible alert. The dashboard keeps monitoring the selected run when you switch to another workspace page.
+When the concealment rule raises a flag, the worker commits the event immediately. The dashboard checks for new events approximately every second. The RTSP preview streams separately, using the newest camera frames at up to approximately 15 frames per second. If inference falls behind, it moves to the latest frame. Uploaded videos still analyze every frame. Use **Enable sound** during the monitoring session for an audible review alert.
+
+Vision zooms in around shoppers next to configured shelves to look for small items. It tracks nearby items separately and checks for a visible return to the shelf before raising a concealment alert. A review flag still requires visible evidence of an item moving from the shelf toward the shopper or bag and becoming obscured.
 
 ## 1. Start Vision on the GPU Pod
 
@@ -75,6 +77,7 @@ Readiness is public. For the routes below, prepend `/api/v1` and send `X-API-Key
 - `POST /cameras` registers a camera. `POST /runs` starts a registered RTSP camera using `organization_id`, `branch_id`, `camera_id`, `source_type: "rtsp"` and `source_url`.
 - `GET /runs/{run_id}/live?after=0` returns the job status, frames processed, diagnostics, recent preview frame number and events after the given cursor. Use the response's `after` value for the next poll. Fetch again promptly when `more` is true.
 - `GET /runs/{run_id}/preview` returns the latest annotated JPEG. Request it when `preview_frame` changes.
+- `GET /runs/{run_id}/preview/stream` delivers preview frames in ~30-second connections. Each frame starts with a 4-byte unsigned big-endian JPEG length. The dashboard reconnects and falls back to the JPEG endpoint if necessary.
 - `POST /events/{event_id}/acknowledge` stores the acknowledgement. `POST /runs/{run_id}/stop` requests that the current run end.
 - `GET /zones` lists branch zones. `POST /zones` creates or updates a polygon given `organization_id`, `branch_id`, `zone_id`, `name`, `zone_type` and `polygon` as pixel-coordinate pairs.
 
