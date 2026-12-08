@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from math import hypot
 
+BAG_CLASSES = {24, 26, 28}  # COCO backpack, handbag, suitcase
+
 
 @dataclass
 class HandTransfer:
@@ -54,7 +56,7 @@ class ConcealmentMotion:
     def update(self, tracks, shelves, detections, observations, ts):
         self._hands = {key: state for key, state in self._hands.items()
                        if ts - max(state.last_reach, state.contact_at) <= 3.0}
-        bags = [item for item in detections if item.class_id in {24, 25, 26, 28}]
+        bags = [item for item in detections if item.class_id in BAG_CLASSES]
         hits = []
         for track in tracks:
             pose = observations.get(track.track_id)
@@ -108,6 +110,8 @@ class ConcealmentMotion:
                                 state.contact_at = ts
                             if target == "bag":
                                 state.target = "bag"
+                                if ts - state.last_bag_at > 0.45:
+                                    state.bag_samples = 0
                                 state.bag_samples += 1
                                 state.last_bag_at = ts
                             state.contact_samples += 1

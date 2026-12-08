@@ -29,6 +29,7 @@ import time
 import math
 import hashlib
 import numpy as np
+from app.pipeline.analytics.concealment_motion import BAG_CLASSES, ConcealmentMotion
 
 try:
     import cv2
@@ -742,7 +743,6 @@ class UnattendedCheckoutDetector:
 
 class PossibleConcealmentDetector:
     """Follow nearby shelf items separately through brief gaps and body occlusion."""
-    BAG_CLASSES = {24, 25, 26, 28}
 
     def __init__(self, config):
         self.config = config
@@ -860,8 +860,8 @@ class PossibleConcealmentDetector:
         shelves = [zone for zone in zones.values() if zone.zone_type == "shelf"]
         if not shelves:
             return []
-        bags = [item for item in detections if item.class_id in self.BAG_CLASSES]
-        items = [item for item in detections if item.class_id != 0 and item.class_id not in self.BAG_CLASSES]
+        bags = [item for item in detections if item.class_id in BAG_CLASSES]
+        items = [item for item in detections if item.class_id != 0 and item.class_id not in BAG_CLASSES]
         results = []
         for track in tracks:
             key = (camera_id, track.track_id)
@@ -995,7 +995,6 @@ class SuspiciousActivityDetector:
         self.unattended = UnattendedCheckoutDetector(d.unattended_checkout)
         self.unpaid_exit = PossibleUnpaidExitDetector(d.possible_unpaid_exit)
         self.concealment = PossibleConcealmentDetector(d.possible_concealment)
-        from app.pipeline.analytics.concealment_motion import ConcealmentMotion
         self.concealment_motion = ConcealmentMotion()
         self.last_errors = []
 
@@ -1030,6 +1029,7 @@ class SuspiciousActivityDetector:
         detections: Any = None,
         camera_id: str = "cam_01",
         wrist_observations: Optional[Dict] = None,
+        uncertain_bags: Optional[list] = None,
     ) -> List[SuspiciousActivity]:
         ts = timestamp or time.time()
         activities: List[SuspiciousActivity] = []
@@ -1144,7 +1144,7 @@ class SuspiciousActivityDetector:
             if wrist_observations is not None and self.concealment.config.enabled:
                 shelves = [zone for zone in zones.values() if zone.zone_type == "shelf"]
                 for person, transfer, wrist_id in self.concealment_motion.update(
-                    tracks, shelves, detections or [], wrist_observations, ts,
+                    tracks, shelves, [*(detections or []), *(uncertain_bags or [])], wrist_observations, ts,
                 ):
                     confidence = min(0.85, person.confidence,
                                      (transfer.reach_confidence + transfer.contact_confidence) / 2)

@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from ultralytics import YOLO
+from app.pipeline.analytics.concealment_motion import BAG_CLASSES
 
 
 @dataclass
@@ -78,12 +79,17 @@ class YOLODetector:
     def detect(self, frame: np.ndarray, classes: Optional[List[int]] = None) -> List[Detection]:
         return self._detect(frame, classes, self.confidence_threshold)
 
-    def detect_for_tracking(self, frame: np.ndarray, classes: List[int]) -> List[Detection]:
+    def detect_for_tracking(self, frame: np.ndarray, classes: List[int]) -> tuple[List[Detection], List[Detection]]:
         # Weak person detections can maintain an existing track during occlusion.
         # Products and bags still require the configured detection confidence.
         detections = self._detect(frame, classes, min(self.confidence_threshold, 0.2))
-        return [item for item in detections if item.class_id == self.PERSON_CLASS_ID
-                or item.confidence >= self.confidence_threshold]
+        accepted = [item for item in detections if item.class_id == self.PERSON_CLASS_ID
+                    or item.confidence >= self.confidence_threshold]
+        # Only the temporal wrist rule can use these bags. It requires multiple
+        # contacts after a separate shelf reach before raising an alert.
+        uncertain_bags = [item for item in detections if item.class_id in BAG_CLASSES
+                          and 0.24 <= item.confidence < self.confidence_threshold]
+        return accepted, uncertain_bags
 
     def _detect(self, frame, classes, confidence):
         if classes is None:
