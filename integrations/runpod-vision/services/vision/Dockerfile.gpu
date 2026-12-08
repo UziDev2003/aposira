@@ -1,0 +1,63 @@
+# APOSIRA vision service — GPU image (RunPod).
+#
+# Build from the repository root:
+#
+#   docker build -f services/vision/Dockerfile.gpu -t aposira-vision:gpu .
+#
+# The base image already contains PyTorch and the CUDA 12.1 runtime, so the
+# build does not download a second copy of torch. Ultralytics, OpenCV,
+# MediaPipe and the tracker dependencies are added on top.
+#
+# Verify the GPU is visible inside the container:
+#
+#   docker run --rm --gpus all aposira-vision:gpu python -c \
+#     "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+
+FROM pytorch/pytorch:2.4.1-cuda12.1-cudnn9-runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    DEBIAN_FRONTEND=noninteractive
+
+WORKDIR /srv
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        curl \
+        ffmpeg \
+        libgl1 \
+        libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY apocore /srv/apocore
+COPY services/vision /srv/vision
+
+RUN pip install --upgrade pip \
+    && pip install /srv/apocore \
+    && pip install -r /srv/vision/requirements.txt \
+    && pip install -r /srv/vision/requirements-gpu.txt
+
+# YOLO weights are downloaded on first use and cached here so they survive
+# container restarts when this directory is mounted as a volume.
+ENV YOLO_CONFIG_DIR=/srv/.ultralytics
+RUN mkdir -p "$YOLO_CONFIG_DIR" \
+    && chown -R aposira:aposira /srv 2>/dev/null || true
+
+RUN useradd --create-home --uid 10001 aposira \
+    && chown -R aposira:aposira /srv
+USER aposira
+
+WORKDIR /srv/vision
+ENV PYTHONPATH=/srv/vision:/srv \
+    PYTHONUNBUFFERED=1 \
+    AUTH_ENABLED=true \
+    VISION_ALLOW_LOCAL_FILES=false
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=20s --timeout=10s --start-period=60s --retries=5 \
+    CMD curl -fsS http://127.0.0.1:8000/health || exit 1
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

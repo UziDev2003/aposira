@@ -1,0 +1,140 @@
+"""Exercise the upload worker and alert feed without a GPU."""
+from __future__ import annotations
+
+from threading import Event
+from types import SimpleNamespace
+
+import pytest
+
+from apocore.settings import get_settings
+from tests.conftest import BRANCH, CAMERA_ID, ORG
+from tests.test_worker import _wait_for_settle
+
+
+SCOPE = {"X-Organization-Id": ORG, "X-Branch-Id": BRANCH}
+
+
+def test_concealment_is_visible_before_the_upload_finishes(client, monkeypatch, tmp_path):
+    cv2 = pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    import app.worker as worker_module
+    from app.pipeline.alerts.alert_manager import AlertManager
+    from app.pipeline.analytics.behavior_detector import BehaviorDetector
+    from app.pipeline.analytics.heatmap import HeatmapGenerator
+    from app.pipeline.analytics.suspicious_activity import SuspiciousActivityDetector
+    from app.pipeline.analytics.zone_analytics import ZoneAnalytics
+    from tests.fixtures.synthetic_tracks import make_stationary
+
+    paused, release, closed = Event(), Event(), Event()
+    frame = np.zeros((128, 192, 3), dtype=np.uint8)
+
+    class RecordedClip:
+        def __init__(self, _filename):
+            self.position = 0
+
+        def isOpened(self):
+            return True
+
+        def get(self, property_id):
+            return 10 if property_id == cv2.CAP_PROP_FPS else 24
+
+        def read(self):
+            self.position += 1
+            if self.position == 20:
+                paused.set()
+                assert release.wait(8), "Test never resumed the upload"
+            return self.position <= 24, frame
+
+        def release(self):
+            closed.set()
+
+    class RecordedDetections:
+        frames = 0
+
+        def detect(self, _frame, classes):
+            assert {0, 24, 39} <= set(classes)
+            self.frames += 1
+            person = SimpleNamespace(class_id=0, bbox=(60, 20, 100, 100))
+            if self.frames > 4:
+                return [person]
+            x = 48 if self.frames <= 2 else 78
+            bottle = SimpleNamespace(class_id=39, class_name="bottle", confidence=0.9,
+                                     center=(x, 58), bbox=(x - 3, 54, x + 3, 62))
+            bag = SimpleNamespace(class_id=24, center=(81, 69), bbox=(72, 52, 90, 86))
+            return [person, bottle, bag]
+
+    def build(zones, _options, store):
+        def track(_frame, persons, timestamp):
+            assert len(persons) == 1
+            person = make_stationary(1, timestamp, timestamp + 0.1, 80, 60)
+            return SimpleNamespace(tracks=[person])
+
+        return {
+            "detector": RecordedDetections(),
+            "tracker": SimpleNamespace(update=track),
+            "zone_analytics": ZoneAnalytics(zones),
+            "heatmap": HeatmapGenerator(),
+            "alert_manager": AlertManager(snapshot_dir=str(tmp_path / "snapshots"), event_store=store),
+            "behavior_detector": BehaviorDetector(),
+            "sus_detector": SuspiciousActivityDetector.from_config_path(
+                str(worker_module.CONFIG_DIR / "suspicious_activity.yaml"),
+            ),
+        }
+
+    monkeypatch.setenv("VISION_UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setattr(cv2, "VideoCapture", RecordedClip)
+    monkeypatch.setattr(worker_module, "build_pipeline", build)
+    zone = client.post("/api/v1/zones", headers=SCOPE, json={
+        "organization_id": ORG, "branch_id": BRANCH, "zone_id": "shelf",
+        "name": "Shelf", "zone_type": "shelf",
+        "polygon": [[30, 40], [58, 40], [58, 76], [30, 76]],
+    })
+    assert zone.status_code == 200, zone.text
+    started = client.post("/api/v1/runs/upload", headers=SCOPE,
+                          data={"camera_id": CAMERA_ID},
+                          files={"file": ("clip.mp4", b"test", "video/mp4")})
+    assert started.status_code == 202, started.text
+    run_id = started.json()["run_id"]
+    path = f"/api/v1/runs/{run_id}"
+    try:
+        assert paused.wait(8), client.get(f"{path}/live", headers=SCOPE).text
+        live = client.get(f"{path}/live", headers=SCOPE)
+        assert live.status_code == 200, live.text
+        feed = live.json()
+        assert feed["run"]["status"] == "running"
+        alerts = [item for item in feed["events"] if item["alert_type"] == "possible_concealment"]
+        assert len(alerts) == 1, feed
+        assert alerts[0]["metadata"]["frame_number"] < 20
+        assert alerts[0]["evidence"]["requires_review"] is True
+        assert client.get(f"{path}/live?after={feed['after']}", headers=SCOPE).json()["events"] == []
+        image = client.get(f"{path}/preview", headers=SCOPE)
+        assert image.headers["content-type"] == "image/jpeg"
+        assert image.content.startswith(b"\xff\xd8")
+        outside = {**SCOPE, "X-Branch-Id": "another-store"}
+        assert client.get(f"{path}/live", headers=outside).status_code == 404
+        ack = client.post(f"/api/v1/events/{alerts[0]['alert_id']}/acknowledge", headers=SCOPE)
+        assert ack.status_code == 200, ack.text
+    finally:
+        release.set()
+        result = _wait_for_settle(client, run_id, timeout=8)
+
+    assert result is not None and result["status"] == "completed"
+    assert result["frame"] == 24
+    assert closed.wait(2)
+    final_events = client.get(f"{path}/live", headers=SCOPE).json()["events"]
+    assert next(item for item in final_events if item["alert_id"] == alerts[0]["alert_id"])["acknowledged_at"]
+
+
+def test_live_api_requires_an_organization_key_when_auth_is_enabled(client, monkeypatch):
+    with monkeypatch.context() as config:
+        config.setenv("AUTH_ENABLED", "true")
+        config.setenv("API_KEYS", f"vision-test-key:{ORG}")
+        get_settings.cache_clear()
+        try:
+            url = "/api/v1/runs/live/capabilities"
+            assert client.get(url, headers=SCOPE).status_code == 401
+            valid = {**SCOPE, "X-API-Key": "vision-test-key"}
+            assert client.get(url, headers=valid).status_code == 200
+            assert client.get(url, headers={**valid, "X-Organization-Id": "other"}).status_code == 403
+        finally:
+            get_settings.cache_clear()

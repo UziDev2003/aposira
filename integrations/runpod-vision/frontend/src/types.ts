@@ -1,0 +1,11 @@
+export type Product={sku:string;name:string;price_paisa:number;cost_paisa:number};
+export type Stock={sku:string;on_hand:number;reserved:number;available:number};
+export type Customer={customer_id:string;name:string};
+export type Order={id:string;source:string;payment:string;customer_id:string;status:string;rider:string;proof:string;total_paisa:number;created_at:string;completed_at:string;items:{sku:string;name:string;quantity:number;line_total_paisa:number}[]};
+export type Audit={id:number;action:string;reference:string;detail:string;created_at:string};
+export type CommerceData={products:Product[];stock:Stock[];orders:Order[];customers:Customer[];loyalty:{customer_id:string;points:number}[];audit:Audit[]};
+export type AnalyticsProduct={sku_id:string;product_name:string};
+export type Store={store_id:string;store_name:string};
+export type Sale={date:string;sales_qty:number;unit_price?:number};
+export type Forecast={date?:string;forecast_date?:string;forecast:number;lower_bound:number;upper_bound:number};
+export type Plan={current_stock:number;avg_daily_demand:number;eoq:number;safety_stock:number;reorder_point:number;days_of_supply:number|null;reorder_needed:boolean;recommended_quantity:number;status:string};

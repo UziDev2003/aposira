@@ -1,0 +1,8 @@
+frontend/
+**/.venv*
+**/__pycache__
+**/.pytest_cache
+**/data/
+**/.env*
+**/*.pt
+**/*.db

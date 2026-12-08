@@ -1,0 +1,18 @@
+# CPU inference dependencies for the APOSIRA vision service.
+#
+# The GPU image uses the CUDA runtime from its base image and installs
+# ultralytics against that. This file is for a CPU-only deployment: install
+# it together with the CPU build of torch.
+#
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+#   pip install -r requirements-cpu.txt
+#
+# Inference on CPU works but is markedly slower than on a GPU.
+
+ultralytics>=8,<9
+supervision>=0.25,<1
+opencv-python-headless>=4.8,<5
+mediapipe>=0.10
+filterpy>=1.4
+scikit-learn>=1.3
+joblib>=1.3
