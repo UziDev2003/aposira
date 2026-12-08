@@ -1146,8 +1146,10 @@ class SuspiciousActivityDetector:
                 for person, transfer, wrist_id in self.concealment_motion.update(
                     tracks, shelves, [*(detections or []), *(uncertain_bags or [])], wrist_observations, ts,
                 ):
+                    contact_confidence = (transfer.bag_confidence if transfer.target == "bag"
+                                          else transfer.contact_confidence)
                     confidence = min(0.85, person.confidence,
-                                     (transfer.reach_confidence + transfer.contact_confidence) / 2)
+                                     (transfer.reach_confidence + contact_confidence) / 2)
                     if confidence < self.config.alerts.min_confidence or not self.cooldowns.can_emit(
                         "possible_concealment", (camera_id, person.track_id), ts,
                         self.concealment.config.cooldown_seconds,

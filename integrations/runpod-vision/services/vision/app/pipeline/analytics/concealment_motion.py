@@ -22,6 +22,7 @@ class HandTransfer:
     last_contact: tuple[float, float] | None = None
     last_contact_at: float = 0.0
     bag_samples: int = 0
+    bag_confidence: float = 0.0
     last_bag_at: float = 0.0
     occluded: bool = False
     visibility_dropped: bool = False
@@ -75,7 +76,10 @@ class ConcealmentMotion:
                 wrist = (x, y)
                 key = (track.track_id, wrist_id)
                 state = self._hands.get(key)
-                if visibility < 0.38:
+                # An entering wrist is partly hidden by the bag opening. Keep
+                # weaker points there without treating them as shelf reaches.
+                inside_bag = visibility >= 0.30 and self._bag_target(wrist, bags, track.bbox, torso)
+                if visibility < 0.38 and not inside_bag:
                     if state and state.target:
                         state.occluded = True
                 else:
@@ -85,7 +89,6 @@ class ConcealmentMotion:
                     hx, hy, hip_confidence = pose[hip_id]
                     near_hip = hip_confidence >= 0.35 and hypot(x - hx, y - hy) <= torso * 0.64
                     pocket = 0.7 <= level <= 1.38 and (lateral <= 0.56 or near_hip)
-                    inside_bag = self._bag_target(wrist, bags, track.bbox, torso)
                     target = "bag" if inside_bag else ("clothing" if pocket else "")
                     shelf = next((zone for zone in shelves if zone.contains_point(wrist)), None)
                     external_reach = shelf and not target and (lateral >= 0.48 or level < 0.65)
@@ -110,9 +113,11 @@ class ConcealmentMotion:
                                 state.contact_at = ts
                             if target == "bag":
                                 state.target = "bag"
-                                if ts - state.last_bag_at > 0.45:
+                                if ts - state.last_bag_at > 0.75:
                                     state.bag_samples = 0
+                                    state.bag_confidence = 0.0
                                 state.bag_samples += 1
+                                state.bag_confidence = max(state.bag_confidence, visibility)
                                 state.last_bag_at = ts
                             state.contact_samples += 1
                             state.contact_confidence = max(state.contact_confidence, visibility)
@@ -135,8 +140,8 @@ class ConcealmentMotion:
                         state.withdrawn = True
                 if state and state.target and ts - state.contact_at >= 0.65:
                     if state.target == "bag":
-                        confirmed = state.bag_samples >= 2 and (state.withdrawn or state.occluded
-                                                               or state.bag_samples >= 3)
+                        confirmed = (state.bag_samples >= 2 and state.bag_confidence >= 0.38
+                                     and (state.withdrawn or state.occluded or state.bag_samples >= 3))
                     else:
                         confirmed = state.contact_samples >= 3 or ((state.occluded or state.visibility_dropped)
                                                                   and state.contact_samples >= 2)

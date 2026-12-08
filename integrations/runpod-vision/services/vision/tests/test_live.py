@@ -215,6 +215,7 @@ def test_camera_zones_are_loaded_only_for_their_own_camera(client, session):
 
 @pytest.mark.parametrize("target", ["clothing", "bag", "quick_tuck", "visibility_drop", "plain_withdrawal",
                                    "bag_withdrawal", "single_bag_contact", "bag_returned",
+                                   "bag_partial_wrist", "bag_all_weak",
                                    "returned", "returned_after_occlusion", "inspected"])
 def test_temporal_hand_motion_discriminates_concealment_targets(target):
     from app.pipeline.analytics.concealment_motion import ConcealmentMotion
@@ -244,6 +245,9 @@ def test_temporal_hand_motion_discriminates_concealment_targets(target):
         positions += [(135, 93, 0.9)] * 2 + [(121, 77, 0.9)] * 10
     elif target == "single_bag_contact":
         positions += [approach] + [(101, 107, 0.9)] * 10
+    elif target in ("bag_partial_wrist", "bag_all_weak"):
+        positions += [(135, 110, 0.31), (135, 110, 0.50 if target == "bag_partial_wrist" else 0.31)]
+        positions += [(135, 110, 0.33)] * 3 + [(0, 0, 0.12)] * 7
     else:
         positions += [approach] * 4 + [(0, 0, 0.12)] * 7
     hits = []
@@ -251,7 +255,7 @@ def test_temporal_hand_motion_discriminates_concealment_targets(target):
         points[9] = wrist
         hits += detector.update([person], [shelf], detections, {1: points}, sample * 0.12)
     expected = "clothing" if target in ("quick_tuck", "visibility_drop") else target
-    if target == "bag_withdrawal":
+    if target in ("bag_withdrawal", "bag_partial_wrist"):
         expected = "bag"
     assert [state.target for _, state, _ in hits] == ([expected] if expected in ("clothing", "bag") else [])
     if target == "quick_tuck":
