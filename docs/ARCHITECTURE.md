@@ -1,10 +1,38 @@
 # APOSIRA Architecture & Workspace Guide
 
-APOSIRA is an integrated retail intelligence platform combining transactional commerce, AI-driven demand forecasting, and computer-vision store surveillance into a single, unified application package.
+APOSIRA combines transactional commerce, demand forecasting, inventory planning and Store Vision in one React dashboard. [Deploy the hosted services](DEPLOYMENT.md) or [use the dashboard](QUICKSTART.md).
+
+## Hosted architecture
+
+```mermaid
+flowchart LR
+    Dashboard["React dashboard on CPU hosting"]
+    Dashboard --> Commerce["Commerce API"]
+    Dashboard --> Forecasting["Forecasting API"]
+    Dashboard --> Vision["Vision API and GPU worker on RunPod"]
+    Commerce --> CDB[("Commerce PostgreSQL")]
+    Forecasting --> FDB[("Forecasting PostgreSQL")]
+    Forecasting -->|"Sync completed sales"| Commerce
+    Vision --> VDB[("Vision runs, zones, alerts and heatmaps")]
+    Camera["RTSP camera"] --> Vision
+```
+
+- **Commerce** owns the transaction ledger, stock and reservations, checkout, orders, loyalty and audit records.
+- **Forecasting** owns the historical demand dataset and inventory inputs. It ingests uploaded history and can sync completed sales from Commerce. The Forecasting API uses CPU infrastructure independently of Vision.
+- **Vision** owns camera registrations, camera-specific zones and processing runs. A run accepts an upload or RTSP stream, publishes an annotated preview and returns scoped alerts and diagnostics. The API stores the run's normalized camera-coordinate traffic heatmap alongside the run summary.
+- **Dashboard** presents three independent API connections. Commerce and Forecasting workflows use their own backends while Store Vision is disconnected.
+
+## FYP report coverage
+
+The **Initial Report (FYP - II)** describes the broader APOSIRA product. The dashboard implements the commerce, demand planning and camera workflows described above. The report also proposes payment provider integration, storefront and marketplace channels, and external fulfilment integrations for future work.
+
+**Final Year Project G1** defines Retail Optima AI. The Forecasting API takes SKU and store histories, evaluates forecasts on held-out history, and calculates restocking measures such as economic order quantity, safety stock and reorder point. The report's broader chain-wide performance targets need deployment-specific measurement.
+
+**Final Project Report G2** defines Store Vision. The hosted Vision workflow supports RTSP and uploads, camera-specific polygon editing, per-run traffic heatmaps and track counts, possible concealment alerts, and saved run and event review. The backend's analytics summary exposes zone occupancy. The image shown in the heatmap is tied to a selected camera run. Cross-camera identity, scheduled hourly and daily aggregate heatmaps, and the report's accuracy and latency targets remain separate validation work.
 
 ---
 
-## 1. Directory Structure
+## 1. Local Streamlit directory structure
 
 ```text
 .
@@ -52,7 +80,7 @@ APOSIRA is an integrated retail intelligence platform combining transactional co
 │
 ├── docs/                        # Architecture & SRS alignment documentation
 │   ├── ARCHITECTURE.md          # This system map
-│   └── requirements-alignment.md# FYP SRS traceability matrix
+│   └── updated-2026-11-04/      # November FYP requirements baseline
 │
 ├── run_aposira.py               # Main launcher (runs unified Streamlit application)
 ├── run_runpod.sh                # RunPod cloud deployment automation script
@@ -62,7 +90,7 @@ APOSIRA is an integrated retail intelligence platform combining transactional co
 
 ---
 
-## 2. Subsystem Relationships & Data Flow
+## 2. Local Streamlit data flow
 
 ```mermaid
 flowchart TD
@@ -107,7 +135,7 @@ flowchart TD
 
 ---
 
-## 3. Data Storage & Scoping
+## 3. Local Streamlit storage and scoping
 
 1. **Commerce DB (`data/aposira.db`)**:
    - Manages products, customers, stock movements, order lifecycle, and loyalty.
@@ -131,4 +159,4 @@ flowchart TD
 | **Run Unified App** | `python run_aposira.py` |
 | **Run Full Test Suite** | `pytest -v` |
 | **Run Vision Tests** | `pytest aposira/vision/tests -v` |
-| **Deploy to RunPod** | `bash run_runpod.sh` |
+| **Start hosted Vision on RunPod** | `bash run_runpod.sh` |

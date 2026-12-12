@@ -23,11 +23,13 @@ class HeatmapGenerator:
         self.total_footfall = 0
         self.peak_density = 0.0
 
-    def update(self, tracks: List, timestamp: Any = None) -> np.ndarray:
+    def update(self, tracks: List, timestamp: Any = None, *,
+               frame_size: Tuple[int, int] | None = None) -> np.ndarray:
         self.heatmap *= self.decay
+        width, height = frame_size or (self.grid_w * self.grid_size, self.grid_h * self.grid_size)
         for t in tracks:
             cx, cy = t.center
-            gx, gy = int(cx // self.grid_size), int(cy // self.grid_size)
+            gx, gy = int(cx * self.grid_w // width), int(cy * self.grid_h // height)
             if 0 <= gy < self.grid_h and 0 <= gx < self.grid_w:
                 self.heatmap[gy, gx] += 1
             if hasattr(t, 'track_id') and t.track_id not in self.seen_track_ids:
@@ -82,6 +84,19 @@ class HeatmapGenerator:
     def get_stats(self) -> Dict[str, Any]:
         return {"footfall": self.total_footfall, "peak_density": float(self.peak_density),
                 "coverage": float((self.heatmap > 0).sum() / self.heatmap.size)}
+
+    def get_density(self) -> Dict[str, Any]:
+        """Return a normalized grid suitable for a browser overlay or database row."""
+        peak = float(self.heatmap.max())
+        values = np.round(self.heatmap.astype(np.float64) / peak, 3) if peak else self.heatmap
+        stats = self.get_stats()
+        return {
+            "columns": self.grid_w,
+            "rows": self.grid_h,
+            "values": values.tolist(),
+            "footfall": stats["footfall"],
+            "coverage": round(stats["coverage"], 4),
+        }
 
     def reset(self):
         self.heatmap.fill(0)

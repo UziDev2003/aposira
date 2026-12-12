@@ -1,0 +1,1 @@
+"""Forecasting service test suite."""

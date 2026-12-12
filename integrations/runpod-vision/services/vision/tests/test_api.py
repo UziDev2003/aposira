@@ -128,6 +128,18 @@ def test_run_requires_a_registered_camera(client):
     assert response.status_code == 404
 
 
+def test_run_heatmap_is_available_for_existing_runs_without_density(client, run_store):
+    run_id = run_store.start(CAMERA_ID, "existing upload")
+    run_store.update(run_id, status="completed", frame=20, total=20, summary={"footfall": 2})
+    run_store.session.commit()
+
+    capabilities = client.get("/api/v1/runs/live/capabilities", params=_params())
+    assert capabilities.json()["heatmap"] is True
+    response = client.get(f"/api/v1/runs/{run_id}/heatmap", params=_params())
+    assert response.status_code == 200
+    assert response.json() == {"run_id": run_id, "camera_id": CAMERA_ID, "heatmap": None}
+
+
 def test_event_timeline_and_acknowledgement(client, session):
     from app.pipeline.alerts.event_store import EventStore
 

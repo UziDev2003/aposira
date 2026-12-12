@@ -1,8 +1,8 @@
 # APOSIRA dashboard quick start
 
-[Watch the walkthrough](media/aposira-walkthrough.mp4) · [Captions](media/aposira-walkthrough.vtt) · [Deploy Store Vision on RunPod](../integrations/runpod-vision/README.md)
+[Watch the walkthrough](media/aposira-walkthrough.mp4) · [Captions](media/aposira-walkthrough.vtt) · [Deployment guide](DEPLOYMENT.md)
 
-The 3:34 walkthrough uses a sample workspace and includes narration and on-screen captions.
+The 3:34 walkthrough uses a sample workspace and includes narration and on-screen captions. Use the written steps below for the Heatmap control introduced after the recording.
 
 - **0:15** Connect the workspace
 - **0:33** Manage products and sales
@@ -17,7 +17,7 @@ The 3:34 walkthrough uses a sample workspace and includes narration and on-scree
 
 ## 1. Connect the workspace
 
-Open the dashboard URL shared by your administrator. In **Connections**, enter the Commerce and Forecasting API base URLs, select the organization and branch for your store, and click **Save connections**. Use **Test saved connections** to confirm that the services respond. If Vision serves the dashboard on RunPod, the dashboard is at `https://YOUR_POD_ID-8000.proxy.runpod.net/dashboard#vision`.
+Open the separately hosted dashboard URL shared by your administrator. In **Connections**, enter the Commerce and Forecasting API base URLs, select the organization and branch for your store, and click **Save connections**. Use **Test saved connections** to confirm that the services respond. Commerce, Forecasting and Inventory Planning are available independently of the Vision Pod.
 
 | Screen | Typical workflow |
 | --- | --- |
@@ -39,11 +39,19 @@ The dashboard remembers the Vision base URL. Re-enter the key after refreshing t
 
 ## 3. Draw shelf zones for each camera
 
-1. Once the first preview appears, click **Draw a zone**. On the paused image, click at least three corners around the visible merchandise area.
-2. Give the zone a name, choose **Shelf**, and click **Save zone**. Draw checkout and entrance/exit regions if you also want possible unpaid-exit alerts.
-3. Start a new run using the same **Camera ID** so the saved zones take effect. Keep the same camera angle and resolution for that configuration. Edit the zone if the camera view changes.
+1. Once the first preview appears, click **Draw a zone** to pause a frame. Click at least three corners around the area. Use **Undo point** to correct a corner or **Polygon points** to edit its pixel coordinates.
+2. Give the zone a name and select its type. Use **Shelf** for a merchandise display. Use **Checkout** and **Entrance or exit** for unpaid-exit review, or **Restricted** for staff-only areas. Click **Save zone**.
+3. Click a named zone below the preview to edit it. Saving a branch-default zone from a camera preview creates a camera-specific copy. Start a new run with the same **Camera ID** to apply the changes. Review the polygons when the camera view or video aspect ratio changes.
 
-## 4. Replay a video over compressed RTSP
+## 4. View store traffic on the heatmap
+
+1. Select an active or completed run under **Recent runs**.
+2. Click **Heatmap** in **Live preview**. Warmer cells show more tracked person positions accumulated during the run. If the camera image is unavailable, the dashboard displays the same traffic data as a standalone grid.
+3. Use the tracked-people count and grid coverage to interpret the map. The count uses distinct track IDs within the selected run. Tracking interruptions can split one person into multiple IDs. The intensity scale is relative to the busiest cell in that run.
+
+Heatmaps from recorded runs remain selectable after a Vision restart. Older runs with no stored heatmap still appear in the run list. Start a new run when you need a heatmap for that camera.
+
+## 5. Replay a video over compressed RTSP
 
 Use Python and FFmpeg on the machine publishing the stream. On the same RunPod as the Vision API, run this from the repository root with a video you are authorized to use.
 
@@ -55,10 +63,10 @@ When the terminal reports **RTSP stream ready**, paste `rtsp://127.0.0.1:8554/st
 
 For a physical camera, use its RTSP URL and confirm that the RunPod worker can reach it over your network. `127.0.0.1` refers to the Pod when the worker is running there.
 
-## 5. Review and troubleshoot
+## 6. Review and troubleshoot
 
 - **Review requested** and **Live alerts** show possible concealment while a run is active. Use **Enable sound** for an audible cue. Review the video and then click **Acknowledge**. A flag is a request for review.
-- **Recent runs** lets you reopen a run and review its saved alerts. The database retains alert records and acknowledgements. The latest preview is held in the running service's memory.
+- **Recent runs** lets you reopen a run and review its saved alerts and heatmap. The database retains alert records and acknowledgements. The running service keeps the latest preview in memory.
 - **Connection error** means you should check the port 8000 base URL, organization, key and Pod readiness. From a terminal, check `curl -fsS https://YOUR_POD_ID-8000.proxy.runpod.net/api/v1/ready`.
 - **Preview missing** means you should check **Run diagnostics**, the RTSP publisher log, and camera reachability from the Pod.
 - **Alert missing** means you should check the camera ID and shelf polygon first, restart the run, then review how clearly the camera shows the product, wrist and bag.

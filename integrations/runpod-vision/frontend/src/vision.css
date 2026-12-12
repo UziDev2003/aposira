@@ -62,6 +62,10 @@
 
 .vision-preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .vision-preview p { margin: 16px; }
+.vision-heatmap-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; shape-rendering: crispEdges; }
+.vision-heatmap-caption, .vision-heatmap-key { display: flex; align-items: center; gap: 8px; }
+.vision-heatmap-caption { justify-content: space-between; flex-wrap: wrap; margin-top: 10px; font-size: 0.8rem; color: #506158; }
+.vision-heatmap-key > span[aria-hidden] { width: 60px; height: 7px; border-radius: 5px; background: linear-gradient(90deg, #4cd4a7, #efd74a, #ed542e); }
 .vision-zone-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .vision-zone-layer.drawing { cursor: crosshair; pointer-events: auto; touch-action: manipulation; }
 .vision-zone-layer polygon { stroke-width: 2px; vector-effect: non-scaling-stroke; }

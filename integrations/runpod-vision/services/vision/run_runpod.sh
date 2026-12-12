@@ -9,12 +9,9 @@ port="${APOSIRA_PORT:-8000}"
 python_base="${APOSIRA_PYTHON:-python3}"
 
 : "${API_KEYS:?Set API_KEYS to a Vision key and organization, formatted key:organization}"
-if [[ "${APOSIRA_SERVE_DASHBOARD:-0}" == 1 ]]; then
-    export VISION_FRONTEND_DIR="$project_dir/frontend/dist"
-    export CORS_ORIGINS="${CORS_ORIGINS:-http://localhost:3000}"
-else
-    : "${CORS_ORIGINS:?Set CORS_ORIGINS to the frontend origin}"
-fi
+: "${CORS_ORIGINS:?Set CORS_ORIGINS to the independently hosted dashboard origin}"
+export CORS_ORIGINS
+unset VISION_FRONTEND_DIR
 export AUTH_ENABLED=true VISION_ALLOW_LOCAL_FILES=false
 export AUTO_CREATE_SCHEMA="${AUTO_CREATE_SCHEMA:-true}"
 export VISION_DEVICE="${VISION_DEVICE:-cuda}"

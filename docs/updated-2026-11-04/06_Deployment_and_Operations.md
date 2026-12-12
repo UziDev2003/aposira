@@ -2,6 +2,8 @@
 
 Version 1.0 | 4 November 2026 | Proposed product baseline
 
+For a current release, use the [APOSIRA deployment guide](../DEPLOYMENT.md). RunPod hosts the Vision API and worker, and the dashboard, Commerce and Forecasting run independently on CPU hosting.
+
 ## Purpose and deployment boundary
 
 This guide defines repeatable local and RunPod demonstration setup and the work needed before a controlled pilot. It contains no credentials or fixed Pod address. Use the current Pod connection details and HTTP proxy link. A private repository protects source access; it does not add login to the running application.

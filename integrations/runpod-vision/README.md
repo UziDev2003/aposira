@@ -1,8 +1,8 @@
 # APOSIRA Store Vision on RunPod
 
-[Dashboard quick start and video](../../docs/QUICKSTART.md)
+[Dashboard quick start and video](../../docs/QUICKSTART.md) · [Full deployment guide](../../docs/DEPLOYMENT.md)
 
-The retail dashboard connects directly to the Vision API on a GPU Pod. Commerce and forecasting keep their current connections. Vision stores the run history, zone definitions, alerts and acknowledgements in its own database.
+RunPod runs the Vision API and inference worker. The separately hosted dashboard connects to it when an operator opens **Store Vision**. The dashboard, Commerce and Forecasting run independently on CPU hosting. Vision stores its run history, zone definitions, heatmaps, alerts and acknowledgements in its own database.
 
 When the concealment rule raises a flag, the worker commits the event immediately. The dashboard checks for new events approximately every second. The RTSP preview streams separately, using the newest camera frames at up to approximately 15 frames per second. If inference falls behind, it moves to the latest frame. Uploaded videos still analyze every frame. Use **Enable sound** during the monitoring session for an audible review alert.
 
@@ -12,27 +12,18 @@ Vision tracks visible shelf items separately and checks for a return to the shel
 
 In RunPod, add **8000** to the Pod's HTTP ports. Use a GPU image with CUDA-enabled PyTorch and compatible torchvision installed. [RunPod port setup](https://docs.runpod.io/pods/configuration/expose-ports)
 
-From the Pod terminal, clone the deployment branch into its own directory and build the dashboard with Node.js 22.
+From the Pod terminal, clone the deployment branch. Set the dashboard origin to your actual HTTPS dashboard URL, with no path or trailing slash. Store the Vision key in your deployment secrets and reuse it after restarting the worker.
 
 ```bash
 cd /workspace
 git clone --single-branch --branch codex/runpod-live-vision https://github.com/UziDev2003/aposira.git aposira-vision-release
-cd /workspace/aposira-vision-release/integrations/runpod-vision
-npm --prefix frontend ci
-npm --prefix frontend run build
+cd /workspace/aposira-vision-release
+export API_KEYS='<vision-key>:my-business'
+export CORS_ORIGINS='https://your-dashboard.example'
+bash run_runpod.sh
 ```
 
-If you have the prebuilt ZIP, extract it into a new directory on `/workspace` and run the following from that directory instead.
-
-```bash
-VISION_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-export API_KEYS="${VISION_KEY}:my-business"
-export CORS_ORIGINS='http://localhost:3000,http://localhost:5173'
-printf 'Vision API key for your dashboard: %s\n' "$VISION_KEY"
-APOSIRA_SERVE_DASHBOARD=1 bash services/vision/run_runpod.sh
-```
-
-Copy the generated key into your private dashboard session. Replace `my-business` if your workspace's organization differs. For a hosted dashboard, append its exact HTTPS origin to `CORS_ORIGINS` and restart Vision. Enter origins without trailing slashes. Keep the terminal session running, or run the same commands in `tmux` on the Pod. Reuse the same `API_KEYS` value when restarting so operators can reconnect.
+Generate a fresh Vision key with `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`. Replace `my-business` when your organization differs. To use multiple dashboard origins, separate them with commas. Run the launcher in your Pod supervisor or a persistent terminal session such as `tmux`.
 
 The launcher reuses the Pod's PyTorch installation and caches the virtual environment on `/workspace`. The first inference run may download YOLOv8 weights. You can set `VISION_MODEL_PATH` to an absolute path on the Pod to use existing compatible weights. The default class filters use COCO class IDs.
 
@@ -46,23 +37,11 @@ curl -fsS https://YOUR_POD_ID-8000.proxy.runpod.net/api/v1/ready
 
 The default database is `/workspace/aposira-vision-data/vision.db` on the Pod volume. For PostgreSQL, set `DATABASE_URL` before launch using a `postgresql+psycopg://` URL and a Vision database. Run one API worker against this database because active jobs and preview frames are held in that process. A service restart marks unfinished jobs as interrupted. Event snapshots are stored on the Pod volume in `aposira-vision-data/snapshots`.
 
-## 2. Start the updated dashboard
+## 2. Connect the dashboard
 
-To serve the updated dashboard from the same Pod, set `APOSIRA_SERVE_DASHBOARD=1` when you launch Vision. Open `https://YOUR_POD_ID-8000.proxy.runpod.net/dashboard#vision` and use the same HTTPS origin without `/dashboard` as the Vision API URL. This uses the existing HTTP port. Enter the Vision key in the dashboard; it is never included in the frontend bundle. The same-origin dashboard does not need a CORS entry.
+Open your [separately hosted or local dashboard](frontend/README.md). In **Connections**, set the organization and branch to match the store you want to monitor. The defaults are `my-business` and `main-store`.
 
-For a local dashboard, use the instructions below.
-
-Extract the zip on your computer. From the extracted `frontend` folder, run the following with Node.js 22. The package includes the production dashboard in `frontend/dist`.
-
-```bash
-node server.mjs
-```
-
-Open [Store Vision](http://localhost:3000/#vision). If you want to rebuild the dashboard after source edits, run `npm ci` followed by `npm run build`. You can also deploy the `frontend` directory as a Docker service using its included Dockerfile. Add that service's public origin to the Pod's `CORS_ORIGINS`.
-
-In **Connections**, set the organization and branch to match the store you want to monitor. The defaults are `my-business` and `main-store`. Set the commerce and forecasting URLs there if you also want to use the Railway services from the local dashboard.
-
-Open **Store Vision**, enter the port 8000 HTTPS base URL and the generated key, and click **Connect**. The dashboard remembers the URL. Enter the key again after refreshing the browser.
+Open **Store Vision**, enter the port 8000 HTTPS base URL and your Vision API key, and click **Connect**. The dashboard remembers the URL. Enter the key again after refreshing the browser.
 
 ## 3. Review a video or live camera
 
@@ -70,19 +49,22 @@ Open **Store Vision**, enter the port 8000 HTTPS base URL and the generated key,
 2. Choose **Uploaded video** and select a clip up to 50 MiB, or choose **RTSP camera** and enter a stream address reachable from the Pod. For a clip served as RTSP from your laptop, use a network route from the Pod to the laptop's RTSP server. The Pod's `localhost` refers to the Pod itself.
 3. Click **Start monitoring** and watch **Live preview**, **Live alerts** and **Run diagnostics**. Uploaded clips play through once, at the speed the worker can analyze them. RTSP jobs keep processing until stopped or until the camera stops delivering frames.
 4. For calibration, use a clip where a recognizable product moves from the shelf toward a bag or torso and disappears while the person stays visible. The rule waits for consecutive evidence before flagging the event. Compare with a clip showing ordinary handling and returning the item. Flags are review requests. Detector accuracy depends on the merchandise class, camera view and zone placement.
-5. Click **Acknowledge** after reviewing a flag. To reconnect after closing the dashboard, connect again and select the run under **Recent runs**. Alerts and run diagnostics persist. Preview frames are held in memory.
+5. Select **Heatmap** in **Live preview** to see where tracked people were detected during the run. The heatmap updates during processing and the database keeps the latest result. If a preview image is available, the dashboard overlays the cells on it. Otherwise it displays a standalone grid. See [heatmap and zone controls](../../docs/QUICKSTART.md#4-view-store-traffic-on-the-heatmap).
+6. Click **Acknowledge** after reviewing a flag. To reconnect after closing the dashboard, connect again and select the run under **Recent runs**. Alerts and run diagnostics persist. The running service keeps preview frames in memory.
 
 ## API integration
 
 Readiness is public. For the routes below, prepend `/api/v1` and send `X-API-Key`, `X-Organization-Id` and `X-Branch-Id`. The API key is scoped to its organization. Only share it with authorized Vision operators.
 
-- `GET /runs/live/capabilities` returns the live API version and upload limit.
+- `GET /runs/live/capabilities` returns the live API version, upload limit and available preview and heatmap capabilities.
 - `POST /runs/upload` accepts multipart fields `camera_id` and `file`. It returns HTTP 202 and a `run_id`.
 - `POST /cameras` registers a camera. `POST /runs` starts a registered RTSP camera using `organization_id`, `branch_id`, `camera_id`, `source_type: "rtsp"` and `source_url`.
 - `GET /runs/{run_id}/live?after=0` returns the job status, frames processed, diagnostics, recent preview frame number and events after the given cursor. Use the response's `after` value for the next poll. Fetch again promptly when `more` is true.
 - `GET /runs/{run_id}/preview` returns the latest annotated JPEG. Request it when `preview_frame` changes.
 - `GET /runs/{run_id}/preview/stream` delivers preview frames in ~30-second connections. Each frame starts with a 4-byte unsigned big-endian JPEG length. The dashboard reconnects and falls back to the JPEG endpoint if necessary.
+- `GET /runs/{run_id}/heatmap` returns the run and camera IDs plus the traffic grid. `heatmap.values` contains 18 rows of 32 cells, ordered top to bottom and left to right. Each value ranges from 0 to 1 relative to the busiest cell. `footfall` counts distinct track IDs and `coverage` is the occupied fraction of grid cells. Runs saved before heatmap collection and runs awaiting their first frame return `heatmap: null`.
 - `POST /events/{event_id}/acknowledge` stores the acknowledgement. `POST /runs/{run_id}/stop` requests that the current run end.
 - `GET /zones?camera_id=CAMERA` lists the camera's effective zones. `POST /zones` creates or updates a polygon given `organization_id`, `branch_id`, `zone_id`, optional `camera_id`, `name`, `zone_type` and `polygon` as original-frame pixel-coordinate pairs. The live feed returns original dimensions as `preview_size`.
+- `GET /analytics/summary` returns branch camera, zone and event totals and metrics from the latest completed run, including footfall and zone occupancy.
 
 RunPod's HTTP proxy applies a request timeout. The API uses short-lived polling requests after an upload or RTSP start. For large videos on slow connections, use a shorter clip or a Pod-reachable RTSP stream. [RunPod proxy behavior](https://docs.runpod.io/pods/configuration/expose-ports)

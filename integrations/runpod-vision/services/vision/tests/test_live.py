@@ -28,6 +28,9 @@ def test_concealment_is_visible_before_the_upload_finishes(client, monkeypatch, 
 
     paused, release, closed = Event(), Event(), Event()
     frame = np.zeros((128, 192, 3), dtype=np.uint8)
+    suspicious = SuspiciousActivityDetector.from_config_path(
+        str(worker_module.CONFIG_DIR / "suspicious_activity.yaml"),
+    )
 
     class RecordedClip:
         def __init__(self, _filename):
@@ -67,21 +70,24 @@ def test_concealment_is_visible_before_the_upload_finishes(client, monkeypatch, 
             return [person, bottle, bag, other_bottle]
 
     def build(zones, _options, store):
+        observations = 0
+
         def track(_frame, persons, timestamp):
+            nonlocal observations
             assert len(persons) == 1
-            person = make_stationary(1, timestamp, timestamp + 0.1, 80, 60)
+            observations += 1
+            x, y = (80, 60) if observations < 20 else (160, 118)
+            person = make_stationary(1, timestamp, timestamp + 0.1, x, y)
             return SimpleNamespace(tracks=[person])
 
         return {
             "detector": RecordedDetections(),
             "tracker": SimpleNamespace(update=track),
             "zone_analytics": ZoneAnalytics(zones),
-            "heatmap": HeatmapGenerator(),
+            "heatmap": HeatmapGenerator(width=320, height=180, decay=1.0),
             "alert_manager": AlertManager(snapshot_dir=str(tmp_path / "snapshots"), event_store=store),
             "behavior_detector": BehaviorDetector(),
-            "sus_detector": SuspiciousActivityDetector.from_config_path(
-                str(worker_module.CONFIG_DIR / "suspicious_activity.yaml"),
-            ),
+            "sus_detector": suspicious,
         }
 
     monkeypatch.setenv("VISION_UPLOAD_DIR", str(tmp_path))
@@ -116,6 +122,17 @@ def test_concealment_is_visible_before_the_upload_finishes(client, monkeypatch, 
         assert image.content.startswith(b"\xff\xd8")
         outside = {**SCOPE, "X-Branch-Id": "another-store"}
         assert client.get(f"{path}/live", headers=outside).status_code == 404
+        assert client.get(f"{path}/heatmap", headers=outside).status_code == 404
+        response = client.get(f"{path}/heatmap", headers=SCOPE)
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "no-store"
+        saved = response.json()
+        assert (saved["run_id"], saved["camera_id"]) == (run_id, CAMERA_ID)
+        density = saved["heatmap"]
+        assert (density["columns"], density["rows"]) == (32, 18)
+        assert density["footfall"] == 1
+        assert density["values"][8][13] == 1
+        assert density["values"][16][26] == 0
         ack = client.post(f"/api/v1/events/{alerts[0]['alert_id']}/acknowledge", headers=SCOPE)
         assert ack.status_code == 200, ack.text
     finally:
@@ -125,6 +142,9 @@ def test_concealment_is_visible_before_the_upload_finishes(client, monkeypatch, 
     assert result is not None and result["status"] == "completed"
     assert result["frame"] == 24
     assert closed.wait(2)
+    density = client.get(f"{path}/heatmap", headers=SCOPE).json()["heatmap"]
+    assert density["values"][16][26] == round(5 / 19, 3)
+    assert density["coverage"] == round(2 / (32 * 18), 4)
     final_events = client.get(f"{path}/live", headers=SCOPE).json()["events"]
     assert next(item for item in final_events if item["alert_id"] == alerts[0]["alert_id"])["acknowledged_at"]
     preview_stream = client.get(f"{path}/preview/stream", headers=SCOPE)

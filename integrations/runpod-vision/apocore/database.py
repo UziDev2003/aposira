@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from typing import Iterator, Optional
 
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from apocore.settings import Settings, get_settings
@@ -24,21 +24,23 @@ from apocore.settings import Settings, get_settings
 def build_engine(settings: Optional[Settings] = None, url: Optional[str] = None) -> Engine:
     """Create a SQLAlchemy engine for the configured database."""
     settings = settings or get_settings()
-    database_url = url or settings.service_database_url
+    database_url = make_url(url or settings.service_database_url)
+    if database_url.drivername in {"postgres", "postgresql"}:
+        database_url = database_url.set(drivername="postgresql+psycopg")
     engine_kwargs = {
         "echo": settings.db_echo,
         "future": True,
         "pool_pre_ping": True,
     }
     # SQLite (used by the test suite) does not accept pool sizing options.
-    if not database_url.startswith("sqlite"):
+    if database_url.get_backend_name() != "sqlite":
         engine_kwargs.update(
             pool_size=settings.db_pool_size,
             max_overflow=settings.db_max_overflow,
             pool_timeout=settings.db_pool_timeout,
         )
     connect_args = {}
-    if database_url.startswith("sqlite"):
+    if database_url.get_backend_name() == "sqlite":
         connect_args["check_same_thread"] = False
     return create_engine(database_url, connect_args=connect_args, **engine_kwargs)
 

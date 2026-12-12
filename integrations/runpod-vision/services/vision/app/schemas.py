@@ -121,6 +121,20 @@ class RunList(BaseModel):
     count: int
 
 
+class HeatmapDensity(BaseModel):
+    columns: int
+    rows: int
+    values: list[list[float]]
+    footfall: int
+    coverage: float
+
+
+class RunHeatmapOut(BaseModel):
+    run_id: str
+    camera_id: str
+    heatmap: HeatmapDensity | None
+
+
 class RunErrorOut(BaseModel):
     timestamp: Optional[str] = None
     stage: str

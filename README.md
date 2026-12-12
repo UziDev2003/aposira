@@ -2,9 +2,10 @@
 
 ## Start here
 
-- [Dashboard quick start](docs/QUICKSTART.md) covers commerce, forecasting, uploaded video, live RTSP and camera zones.
+- [Dashboard quick start](docs/QUICKSTART.md) covers commerce, forecasting, uploaded video, live RTSP, the heatmap and camera zones.
 - [Watch the APOSIRA walkthrough](docs/media/aposira-walkthrough.mp4) demonstrates the workflow with sample data. [Captions](docs/media/aposira-walkthrough.vtt)
-- [Deploy Store Vision to RunPod](integrations/runpod-vision/README.md) for the React dashboard, GPU worker, database and Vision API.
+- [Deploy APOSIRA](docs/DEPLOYMENT.md) with the React dashboard and CPU backends on Railway and the Vision API on RunPod.
+- [Deploy the Vision API on RunPod](integrations/runpod-vision/README.md).
 
 ## Local Streamlit workspace
 
@@ -73,49 +74,30 @@ The root suite exercises checkout idempotency, stock reservations, fulfillment t
 
 This is a combined local prototype, not a finished implementation of every requirement in the initial report. Authentication/RBAC, PostgreSQL/TimescaleDB, production hosting, payment gateways, tax/shift reconciliation, refunds, loyalty redemption, public e-commerce, social/marketplace connectors, routing/GPS, weather/trend feeds, automated retraining, and a trained shelf-product/interest-to-purchase model remain future work. The legacy forecasting API is separate from the commerce store and has no production authentication; it is not a tenant-safe public service.
 
-See `docs/requirements-alignment.md` for source traceability, implemented behavior, and remaining report targets. The Vercel marketing website and original DOCX files were not modified or deployed.
+See the [November FYP documentation pack](docs/updated-2026-11-04/README.md) for baseline requirements and traceability.
 
-## RunPod deployment for the local Streamlit workspace
+## RunPod launch
 
-If your repository access requires authentication, sign in on the Pod with a GitHub account that has access. If GitHub CLI is installed:
+From the repository root on a CUDA-enabled Pod, set your Vision API key and the origin of your separately hosted React dashboard. Run the Vision launcher and use the Pod's HTTPS proxy for HTTP port 8000. The local Streamlit workspace above is available for development with `python run_aposira.py`.
 
 ```bash
-gh auth login --hostname github.com --git-protocol https --web
-gh auth setup-git
-cd /workspace
-gh repo clone UziDev2003/aposira
-cd aposira
 bash run_runpod.sh
 ```
 
-Without GitHub CLI, run `git clone https://github.com/UziDev2003/aposira.git` in `/workspace`. At the prompts use your GitHub username and a fine-grained personal access token restricted to this repository with Contents read permission as the password. Never place the token in the URL or a committed file.
-
-The root setup script installs dependencies, stops Jupyter, and starts the combined app on port 8888. Open the Pod's HTTP port 8888 link. This app has no login; use demonstration data on the public proxy. Run the root script, not the older script inside aposira/vision.
-
-To keep it running after disconnecting:
-
-```bash
-cd /workspace/aposira
-nohup bash run_runpod.sh > /workspace/aposira-runpod.log 2>&1 < /dev/null &
-tail -f /workspace/aposira-runpod.log
-```
-
-Use `Ctrl+C` to stop following the log; the background application keeps running. After a successful first installation, `APOSIRA_INSTALL=0 bash run_runpod.sh` reuses the environment. Stop an already running APOSIRA process before launching another instance.
-
-The RunPod launcher derives the public proxy hostname from `RUNPOD_POD_ID` and keeps CORS/XSRF enabled. For a custom hostname, set `APOSIRA_PUBLIC_HOST=your-hostname` before launching. Use the HTTPS proxy URL from RunPod, even if Streamlit logs an HTTP URL with port 443.
+[RunPod setup and authenticated Vision routes](integrations/runpod-vision/README.md)
 
 ## Simulate a live RTSP camera
 
-Run `video_to_rtsp.py` on the same Pod as APOSIRA with a video file stored on that Pod:
+Run `video_to_rtsp.py` on the same Pod as the Vision API with a video file stored on that Pod.
 
 ```bash
 python3 video_to_rtsp.py "/workspace/demo.mp4"
 ```
 
-The standalone script uses FFmpeg and downloads a checksum-verified MediaMTX release when needed. It loops the file at normal playback speed and publishes `rtsp://127.0.0.1:8554/store`. In Store Vision, choose Live Stream, select RTSP, paste that URL, and press Start. Keep the script running while testing. Ctrl+C stops both processes. Server and publisher errors appear in the terminal and in the printed log directory.
+The standalone script uses FFmpeg and downloads a checksum-verified MediaMTX release when needed. It loops the file at normal playback speed and publishes `rtsp://127.0.0.1:8554/store`. In **Store Vision**, select **RTSP camera**, paste that URL, and choose **Start monitoring**. Keep the script running while testing. `Ctrl+C` stops both processes. Server and publisher errors appear in the terminal and in the printed log directory.
 
-FFmpeg is included by `run_runpod.sh`. To install it separately on RunPod, use `apt-get update && apt-get install -y ffmpeg`. The script also supports Windows and macOS when FFmpeg is on PATH. Use `--port 8555` for another port, `--fps 10` to reduce encoding work, or `--duration 60` for a one-minute test.
+FFmpeg is included in the Vision container. To install it separately on a Debian-based Pod, use `apt-get update && apt-get install -y ffmpeg`. The script also supports Windows and macOS when FFmpeg is on PATH. Use `--port 8555` for another port, `--fps 10` to reduce encoding work, or `--duration 60` for a one-minute test.
 
-The default URL works for readers on the same machine. For a reader on another host, use `--bind 0.0.0.0` and a reachable TCP address/port. On RunPod, expose TCP port 8554 and use its external TCP IP and mapped port. APOSIRA's HTTPS proxy link serves the web UI. MediaMTX's RTSP stream uses its TCP listener.
+The default URL works for readers on the same machine. For a remote reader, use `--bind 0.0.0.0` and a reachable TCP address and port. For an external RTSP reader on a RunPod publisher, use the externally mapped TCP port. The APOSIRA dashboard uses the Vision HTTPS proxy on port 8000, and MediaMTX uses its own RTSP TCP listener.
 
 References: [MediaMTX FFmpeg publishing](https://mediamtx.org/docs/publish/ffmpeg), [MediaMTX configuration](https://mediamtx.org/docs/references/configuration-file).

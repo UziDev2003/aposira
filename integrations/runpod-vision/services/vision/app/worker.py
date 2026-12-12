@@ -104,7 +104,7 @@ def build_pipeline(zones: List[Any], options: Dict[str, Any], event_store: Any):
     )
     tracker = ByteTracker(track_thresh=0.5, track_buffer=30)
     zone_analytics = ZoneAnalytics(zones)
-    heatmap = HeatmapGenerator()
+    heatmap = HeatmapGenerator(width=320, height=180, decay=1.0)
     alert_manager = AlertManager(
         event_store=event_store, snapshot_dir=os.getenv("VISION_SNAPSHOT_DIR", "data/snapshots"),
     )
@@ -358,7 +358,8 @@ class VisionWorker:
                 if detect_shelf_items and shelf_zones and sus_detector is not None:
                     detections = detect_shelf_items(frame, tracking_result.tracks, shelf_zones, class_ids, detections)
                 zone_analytics.update(tracking_result.tracks, timestamp)
-                heatmap.update(tracking_result.tracks, timestamp)
+                height, width = frame.shape[:2]
+                heatmap.update(tracking_result.tracks, timestamp, frame_size=(width, height))
 
                 activities: list = []
                 if sus_detector is not None:
@@ -436,7 +437,9 @@ class VisionWorker:
                     last_progress = now
 
             run_store.update(run_id, frame=frame_count, total=total_frames or (0 if live_source else frame_count),
-                             status="stopped" if stop.is_set() else "completed")
+                             status="stopped" if stop.is_set() else "completed",
+                             summary=self._summary(pipeline, frame_count, time.monotonic() - start_time)
+                             if frame_count else None)
             session.commit()
         except Exception as exc:
             logger.exception("Vision run %s failed", run_id)
@@ -496,9 +499,9 @@ class VisionWorker:
         except Exception:
             pass
         try:
-            heatmap_stats = pipeline["heatmap"].get_stats()
-            if heatmap_stats:
-                summary["footfall"] = heatmap_stats.get("total_footfall", 0)
+            density = pipeline["heatmap"].get_density()
+            summary["footfall"] = density["footfall"]
+            summary["heatmap"] = density
         except Exception:
             pass
         try:

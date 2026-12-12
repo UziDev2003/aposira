@@ -2,6 +2,8 @@
 
 Version 1.0 — 4 November 2026. Proposed baseline for review, not a declaration of stakeholder approval.
 
+For the current deployment and operator workflows, see the [deployment guide](../DEPLOYMENT.md) and [dashboard quick start](../QUICKSTART.md). The November pack records the earlier project baseline.
+
 Read in order:
 1. Product Requirements — goals, scope, release priorities and decisions.
 2. Software Requirements — AP-01 through AP-32, NFR-01 through NFR-08, acceptance criteria and source reconciliations.

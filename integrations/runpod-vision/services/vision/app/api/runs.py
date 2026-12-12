@@ -22,7 +22,7 @@ from apocore.tenancy import Scope, resolve_scope, resolve_scope_optional
 from app.api.deps import pick_branch, pick_organization
 from app.models import Camera, VisionEvent, VisionRun
 from app.pipeline.alerts.run_store import RunStore
-from app.schemas import RunCreate, RunErrorList, RunList, RunOut, RunStartResponse
+from app.schemas import RunCreate, RunErrorList, RunHeatmapOut, RunList, RunOut, RunStartResponse
 from app.worker import CameraBusy, worker
 
 logger = logging.getLogger("aposira.vision.api")
@@ -33,7 +33,7 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
 @router.get("/live/capabilities", summary="Check live Vision compatibility")
 def live_capabilities():
-    return {"live_version": 1, "max_upload_bytes": MAX_UPLOAD_BYTES, "preview_stream": True}
+    return {"live_version": 1, "max_upload_bytes": MAX_UPLOAD_BYTES, "preview_stream": True, "heatmap": True}
 
 
 @router.post("/upload", response_model=RunStartResponse, status_code=202)
@@ -162,12 +162,7 @@ def list_runs(
     return RunList(data=[RunOut(**row) for row in rows], count=len(rows))
 
 
-@router.get("/{run_id}", response_model=RunOut, summary="Get one run")
-def get_run(
-    run_id: str,
-    scope: Scope = Depends(resolve_scope),
-    db: Session = Depends(get_db),
-) -> RunOut:
+def _scoped_run(run_id: str, scope: Scope, db: Session) -> VisionRun:
     stmt = select(VisionRun).where(
         VisionRun.id == run_id,
         VisionRun.organization_id == scope.organization_id,
@@ -176,6 +171,16 @@ def get_run(
     run = db.execute(stmt).scalar_one_or_none()
     if run is None:
         raise HTTPException(status_code=404, detail=f"Run {run_id} was not found")
+    return run
+
+
+@router.get("/{run_id}", response_model=RunOut, summary="Get one run")
+def get_run(
+    run_id: str,
+    scope: Scope = Depends(resolve_scope),
+    db: Session = Depends(get_db),
+) -> RunOut:
+    run = _scoped_run(run_id, scope, db)
     return RunOut(
         id=run.id,
         camera_id=run.camera_id,
@@ -187,6 +192,14 @@ def get_run(
         updated_at=run.updated_at.isoformat() if run.updated_at else None,
         error=run.error or "",
     )
+
+
+@router.get("/{run_id}/heatmap", response_model=RunHeatmapOut, summary="Tracked activity heatmap for a run")
+def get_run_heatmap(run_id: str, response: Response, scope: Scope = Depends(resolve_scope),
+                    db: Session = Depends(get_db)) -> RunHeatmapOut:
+    run = _scoped_run(run_id, scope, db)
+    response.headers["Cache-Control"] = "no-store"
+    return RunHeatmapOut(run_id=run.id, camera_id=run.camera_id, heatmap=(run.summary or {}).get("heatmap"))
 
 
 @router.get("/{run_id}/errors", response_model=RunErrorList, summary="Run diagnostics")

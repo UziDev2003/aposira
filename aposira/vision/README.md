@@ -1,5 +1,7 @@
 # Smart Store Vision AI 🏪
 
+For the hosted React dashboard and RunPod Vision API, see the [operator quick start](../../docs/QUICKSTART.md) and [Vision deployment guide](../../integrations/runpod-vision/README.md). This page describes the local Streamlit module.
+
 An intelligent retail analytics and **suspicious-activity detection** system built on **YOLOv8** + **ByteTrack**, with an interactive Streamlit UI for drawing zones directly on video, live alerting, and ML-based false-positive suppression.
 
 ---

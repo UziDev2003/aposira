@@ -1,6 +1,6 @@
 # APOSIRA Retail Workspace
 
-A standalone React + TypeScript frontend for APOSIRA Commerce, Forecasting and Store Vision. See the [dashboard quick start](../../../docs/QUICKSTART.md) and the [RunPod deployment guide](../README.md).
+A standalone React + TypeScript frontend for APOSIRA Commerce, Forecasting and Store Vision. See the [dashboard quick start](../../../docs/QUICKSTART.md) and the [full deployment guide](../../../docs/DEPLOYMENT.md).
 
 ## Run locally
 
@@ -21,7 +21,7 @@ npm run preview
 
 The static production files are in `dist`. They can be hosted on any static host. `.openai/hosting.json` binds the private Sites publication. No database password or GitHub credential belongs in this frontend.
 
-For Railway, use the included Dockerfile, or build with `npm ci && npm run build` and start with `npm start`. The server binds to `0.0.0.0` and Railway's `PORT` variable (default 3000). The frontend does not need its own database; it uses the two API services. Generate a frontend HTTP domain targeting its configured port. `npm test` checks money conversion, URL validation, request scope, and error propagation.
+For Railway, set the service root to `/integrations/runpod-vision/frontend` and use the included Dockerfile. You can also build with `npm ci && npm run build` and start with `npm start`. The server binds to `0.0.0.0` and Railway's `PORT` variable (default 3000). Generate a frontend HTTP domain targeting that port. The frontend uses independent service APIs. `npm test` checks money conversion, URL validation, request scope, and error propagation.
 
 ## Screens and data flow
 
@@ -32,7 +32,7 @@ For Railway, use the included Dockerfile, or build with `npm ci && npm run build
 - **Customers:** customer creation and accumulated loyalty points from the API.
 - **Demand forecasting:** CSV/JSON upload, commerce sync, history chart, 7/14/30-day forecasts, automatic selection, seasonal/mean/TSB/boosted Poisson/LightGBM/Prophet/blend options, error metrics, bounds, CSV/Excel/PDF exports. Forecast dates follow the latest recorded history, rather than the current calendar date.
 - **Inventory planning:** current-stock/service-level inputs, EOQ, safety stock, reorder point, days of supply, recommended quantity, exports, and ABC classification.
-- **Store Vision:** video uploads, live RTSP, camera-specific zone drawing, and **Possible Concealment** alerts for review.
+- **Store Vision:** video uploads, live RTSP and preview, per-run traffic heatmap and track count, camera-specific zone editor, and **Possible Concealment** alerts for review.
 - **Activity log:** recorded audit events and CSV export.
 - **Connections:** editable API service roots, organization/branch scope, stock threshold, saved connection health checks, and documentation links.
 
@@ -49,7 +49,7 @@ Hosted service roots:
 
 The client appends `/api/v1`. Commerce requests send `X-Organization-Id` and `X-Branch-Id`. Browser requests require matching backend CORS configuration. The current API deployments allow cross-origin requests and do not enforce authentication; use demo data until server-side access controls are implemented. Private frontend hosting does not protect the separately exposed APIs.
 
-The Railway services own their database connection strings. Store Vision accepts its RunPod API base URL and organization-scoped key in the dashboard.
+The Railway services own their database connection strings. Store Vision accepts its RunPod API base URL and organization-scoped key in the dashboard. Use the frontend's exact origin in the Vision API's `CORS_ORIGINS`. The other dashboard sections remain available while Vision is disconnected.
 
 ## Validation
 

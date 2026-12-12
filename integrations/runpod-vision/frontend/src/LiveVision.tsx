@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
-import { BellRing, Camera, CircleAlert, Square, Video } from 'lucide-react';
+import { memo, useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
+import { BellRing, Camera, CircleAlert, Flame, Square, Video } from 'lucide-react';
 import './vision.css';
 
 type Run = { id: string; camera_id: string; status: string; frame: number; total: number; error: string };
@@ -12,7 +12,8 @@ type Feed = {
   preview_size?: { width: number; height: number } | null;
   diagnostics: { stage: string; frame: number; message: string }[];
 };
-type Connection = { root: string; key: string; maxUpload: number; previewStream: boolean };
+type Connection = { root: string; key: string; maxUpload: number; previewStream: boolean; heatmap: boolean };
+type Heatmap = { columns: number; rows: number; values: number[][]; footfall: number; coverage: number };
 type Zone = { zone_id: string; camera_id: string | null; name: string; zone_type: string;
   polygon: number[][]; capacity: number | null; dwell_threshold: number; enabled: boolean };
 type ZoneDraft = { existing?: Zone; name: string; type: string; points: string; snapshot: string };
@@ -77,6 +78,19 @@ async function readPreviewFrames(body: ReadableStream<Uint8Array>, show: (frame:
   }
 }
 
+const HeatmapOverlay = memo(function HeatmapOverlay({ heatmap, width, height }: {
+  heatmap: Heatmap; width: number; height: number;
+}) {
+  const cellWidth = width / heatmap.columns;
+  const cellHeight = height / heatmap.rows;
+  return <svg className="vision-heatmap-layer" viewBox={`0 0 ${width} ${height}`}
+    role="img" aria-label="Relative density of tracked person positions">
+    {heatmap.values.map((row, y) => row.map((value, x) => value > 0 && <rect key={`${x}-${y}`}
+      x={x * cellWidth} y={y * cellHeight} width={cellWidth} height={cellHeight}
+      fill={`hsl(${160 - 146 * value} 86% 53%)`} fillOpacity={0.2 + 0.6 * value}/>))}
+  </svg>;
+});
+
 export function LiveVision({ organization, branch, notify }: {
   organization: string; branch: string; notify: (message: string) => void;
 }) {
@@ -95,6 +109,9 @@ export function LiveVision({ organization, branch, notify }: {
   const [error, setError] = useState('');
   const [pollError, setPollError] = useState('');
   const [preview, setPreview] = useState('');
+  const [showHeatmap, setShowHeatmap] = useState(false);
+  const [heatmap, setHeatmap] = useState<Heatmap | null>(null);
+  const [heatmapStatus, setHeatmapStatus] = useState('');
   const [zones, setZones] = useState<Zone[]>([]);
   const [draft, setDraft] = useState<ZoneDraft | null>(null);
   const [sound, setSound] = useState(false);
@@ -115,6 +132,8 @@ export function LiveVision({ organization, branch, notify }: {
     setUrgent(null);
     setPollError('');
     setDraft(null);
+    setShowHeatmap(false);
+    setHeatmap(null);
     setRunId(id);
   }
 
@@ -220,6 +239,33 @@ export function LiveVision({ organization, branch, notify }: {
     };
   }, [connection, organization, branch, runId]);
 
+  const runStatus = feed?.run.status;
+  useEffect(() => {
+    if (!showHeatmap || !connection?.heatmap || !runId) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    setHeatmapStatus('Loading traffic heatmap…');
+    async function pollHeatmap() {
+      try {
+        const response = await visionRequest(connection!, {
+          'X-Organization-Id': organization, 'X-Branch-Id': branch,
+        }, `/runs/${encodeURIComponent(runId)}/heatmap`, { signal: controller.signal });
+        const { heatmap: result }: { heatmap: Heatmap | null } = await response.json();
+        if (controller.signal.aborted) return;
+        setHeatmap(result);
+        setHeatmapStatus(result ? '' : runStatus === 'running'
+          ? 'Waiting for traffic data from this run.' : 'This run has no saved heatmap.');
+      } catch (problem) {
+        if (!controller.signal.aborted) setHeatmapStatus((problem as Error).message);
+      }
+      if (!controller.signal.aborted && (!runStatus || runStatus === 'running')) {
+        timer = setTimeout(pollHeatmap, 2000);
+      }
+    }
+    void pollHeatmap();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [showHeatmap, connection, organization, branch, runId, runStatus]);
+
   useEffect(() => () => { void audio.current?.close(); }, []);
 
   const zoneCamera = feed?.run.camera_id;
@@ -255,12 +301,14 @@ export function LiveVision({ organization, branch, notify }: {
       if ((target.protocol !== 'https:' && !(localhost && target.protocol === 'http:')) || target.username || target.password || target.search || target.hash) {
         throw new Error('Enter an HTTPS Vision API base URL without credentials or query parameters.');
       }
-      const next = { root: target.href.replace(/\/+$/, '').replace(/\/api\/v1$/, ''), key: key.trim(), maxUpload: 0, previewStream: false };
+      const next = { root: target.href.replace(/\/+$/, '').replace(/\/api\/v1$/, ''), key: key.trim(), maxUpload: 0,
+        previewStream: false, heatmap: false };
       const response = await visionRequest(next, scope, '/runs/live/capabilities');
       const capabilities = await response.json();
       if (capabilities.live_version !== 1) throw new Error('Start the updated Vision API on the Pod and use its HTTP API port.');
       next.maxUpload = capabilities.max_upload_bytes;
       next.previewStream = capabilities.preview_stream === true;
+      next.heatmap = capabilities.heatmap === true;
       const responseRuns = await visionRequest(next, scope, '/runs?limit=20');
       const recent: Run[] = (await responseRuns.json()).data;
       localStorage.setItem('aposira.vision.url', next.root);
@@ -323,6 +371,7 @@ export function LiveVision({ organization, branch, notify }: {
     try {
       const response = await visionRequest(connection, scope, `/runs/${encodeURIComponent(runId)}/preview`);
       const snapshotUrl = URL.createObjectURL(await response.blob());
+      setShowHeatmap(false);
       setDraft({ existing: zone?.camera_id ? zone : undefined, name: zone?.name ?? '', type: zone?.zone_type ?? 'shelf',
         points: zone?.polygon.map(point => point.map(Math.round).join(',')).join(' ') ?? '', snapshot: snapshotUrl });
     } catch (problem) { setError((problem as Error).message); }
@@ -391,11 +440,13 @@ export function LiveVision({ organization, branch, notify }: {
   }
 
   const active = feed?.run.status === 'running' || (!!runId && !feed);
+  const visibleHeatmap = showHeatmap && !draft ? heatmap : null;
+  const previewSize = feed?.preview_size;
   return <div className="vision-workspace">
     {error && <p className="vision-error" role="alert">{error}</p>}
     {urgent && <div className="vision-alert" role="alert"><BellRing size={22}/><div><strong>Review requested</strong><p>{urgent.message}</p></div><button className="button" onClick={() => void acknowledge(urgent)}>Acknowledge</button></div>}
     <section className="card vision-config">
-      <h2><Camera size={19}/> RunPod connection</h2>
+      <h2><Camera size={19}/> Vision API connection</h2>
       <form className="vision-form" onSubmit={connect}>
         <label className="field"><span>Vision API URL</span><input type="url" required value={url} placeholder="https://your-pod-8000.proxy.runpod.net" onChange={event => setUrl(event.target.value)}/></label>
         <label className="field"><span>Vision API key</span><input type="password" value={key} autoComplete="off" onChange={event => setKey(event.target.value)}/></label>
@@ -417,6 +468,8 @@ export function LiveVision({ organization, branch, notify }: {
       <section className="card vision-panel">
         <div className="vision-panel-header"><h2>Live preview</h2><div className="vision-actions">
           {preview && feed?.preview_size && !draft && <button className="button" disabled={!!busy} onClick={() => void drawZone()}>Draw a zone</button>}
+          {connection?.heatmap && runId && !draft && <button className="button" aria-pressed={showHeatmap}
+            onClick={() => setShowHeatmap(previous => !previous)}><Flame size={15}/> Heatmap</button>}
           {active && <button className="button" disabled={!!busy} onClick={() => void stop()}><Square size={14}/> Stop run</button>}
         </div></div>
         <div className="vision-preview">{preview ? <>
@@ -430,7 +483,15 @@ export function LiveVision({ organization, branch, notify }: {
               {polygonPoints(draft.points).map(([x, y], index) => <circle key={index} cx={x} cy={y} r={Math.max(2, feed.preview_size!.width / 140)} />)}
             </>}
           </svg>}
-        </> : <p>{active ? 'Waiting for the first processed frame…' : feed ? 'A preview is unavailable for this run.' : 'Start or select a run to see its preview.'}</p>}</div>
+        </> : !visibleHeatmap && <p>{active ? 'Waiting for the first processed frame…' : feed ? 'A preview is unavailable for this run.' : 'Start or select a run to see its preview.'}</p>}
+          {visibleHeatmap && <HeatmapOverlay heatmap={visibleHeatmap}
+            width={previewSize?.width ?? 16} height={previewSize?.height ?? 9}/>}
+        </div>
+        {showHeatmap && heatmapStatus && <p className="helper" role="status">{heatmapStatus}</p>}
+        {visibleHeatmap && <div className="vision-heatmap-caption">
+          <span className="vision-heatmap-key"><span>Lower</span><span aria-hidden="true"/><span>Higher</span></span>
+          <span>{visibleHeatmap.footfall} unique tracks · {Math.round(visibleHeatmap.coverage * 100)}% grid coverage</span>
+        </div>}
         {draft && <form className="vision-zone-editor" onSubmit={saveZone}>
           <p className="helper">Click the corners of the zone on the paused frame. Use the coordinates field to enter or adjust points by keyboard.</p>
           <div className="vision-form">
