@@ -150,6 +150,7 @@ export function LiveVision({ organization, branch, notify }: {
     let objectUrl = '';
     let previewPending = false;
     let streamStarted = false;
+    let streamEnded = false;
     let finished = false;
     let streamFrameAt = 0;
     let announce = announceInitial.current;
@@ -179,12 +180,17 @@ export function LiveVision({ organization, branch, notify }: {
           streamFrameAt = Date.now();
           buffer.push(image);
         });
+        streamEnded = received;
       } catch { /* Continue with snapshots while the live connection is retried. */ }
       finally {
         clearTimeout(watchdog);
         buffer.close();
       }
-      if (!controller.signal.aborted && !finished) reconnect = setTimeout(streamPreview, received ? 0 : 500);
+      // On a clean EOF the worker normally finished. Let the next status
+      // response confirm that before opening another stream of the last JPEG.
+      if (!controller.signal.aborted && !finished && !streamEnded) {
+        reconnect = setTimeout(streamPreview, received ? 0 : 500);
+      }
     }
     async function updatePreview(previewFrame: number) {
       previewPending = true;
@@ -210,8 +216,9 @@ export function LiveVision({ organization, branch, notify }: {
         if (received.length) {
           const newest = [...received].reverse();
           setEvents(previous => [...newest, ...previous].slice(0, 200));
-          const review = newest.find(event => !event.acknowledged_at &&
-            ['possible_concealment', 'possible_unpaid_exit'].includes(event.alert_type));
+          const review = newest.find(event => !event.acknowledged_at && event.evidence?.evidence_type === 'item_bag_crossing')
+            ?? newest.find(event => !event.acknowledged_at &&
+              ['possible_concealment', 'possible_unpaid_exit'].includes(event.alert_type));
           if (review) {
             setUrgent(review);
             if (announce) {
@@ -231,12 +238,14 @@ export function LiveVision({ organization, branch, notify }: {
         }
         announce = true;
         finished = next.run.status !== 'running';
-        if (!streamStarted && !finished && connection!.previewStream) {
+        if ((!streamStarted || (streamEnded && Date.now() - streamFrameAt > 500)) &&
+            !finished && connection!.previewStream) {
           streamStarted = true;
+          streamEnded = false;
           void streamPreview();
         }
         if (!previewPending && next.preview_frame && next.preview_frame !== frame &&
-            (finished || Date.now() - streamFrameAt > 2000)) void updatePreview(next.preview_frame);
+            Date.now() - streamFrameAt > 2000) void updatePreview(next.preview_frame);
         if (next.more) delay = 0;
         else if (next.run.status !== 'running') return;
       } catch (problem) {
