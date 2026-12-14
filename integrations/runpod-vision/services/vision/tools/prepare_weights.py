@@ -14,9 +14,13 @@ DIGESTS = {
 
 
 def verify(path, digest):
+    # RunPod's Ubuntu 22.04 images include Python 3.10, before hashlib.file_digest.
+    checksum = hashlib.sha256()
     with path.open("rb") as f:
-        if hashlib.file_digest(f, "sha256").hexdigest() != digest:
-            raise ValueError(f"Unexpected weights in {path}. Check the file or use a separate custom model path.")
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            checksum.update(chunk)
+    if checksum.hexdigest() != digest:
+        raise ValueError(f"Unexpected weights in {path}. Check the file or use a separate custom model path.")
 
 
 def prepare(path):
