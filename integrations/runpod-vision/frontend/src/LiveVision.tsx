@@ -2,12 +2,14 @@ import { memo, useEffect, useRef, useState, type FormEvent, type MouseEvent } fr
 import { BellRing, Camera, CircleAlert, Flame, Square, Video } from 'lucide-react';
 import './vision.css';
 import { MotionExamples } from './MotionExamples';
+import { PreviewBuffer } from './previewBuffer';
 
 type Run = { id: string; camera_id: string; status: string; frame: number; total: number; error: string };
 type VisionEvent = {
   alert_id: string; alert_type: string; severity: string; message: string; timestamp: number;
   metadata?: { frame_number?: number }; acknowledged_at?: number | null;
-  evidence?: { evidence_type?: string; bag_gap_recovered?: boolean; contact_observations?: number };
+  evidence?: { evidence_type?: string; bag_gap_recovered?: boolean; contact_observations?: number;
+    item_class?: string; observed_frames?: number; entry_observations?: number };
 };
 type Feed = {
   run: Run; events: VisionEvent[]; after: number; more: boolean; preview_frame: number | null;
@@ -32,12 +34,13 @@ async function visionRequest(connection: Connection, scope: Record<string, strin
   if (connection.key) headers.set('X-API-Key', connection.key);
   if (typeof options.body === 'string') headers.set('Content-Type', 'application/json');
   let response: Response;
-  const timeout = AbortSignal.timeout(path.endsWith('/preview/stream') ? 36_000 :
-    path.endsWith('/preview') ? 3000 : path === '/runs/upload' ? 180_000 : 12_000);
+  // Live streams use a resettable idle watchdog instead of a total lifetime.
+  const timeout = path.endsWith('/preview/stream') ? undefined :
+    AbortSignal.timeout(path.endsWith('/preview') ? 3000 : path === '/runs/upload' ? 180_000 : 12_000);
   try {
     response = await fetch(`${connection.root}/api/v1${path}`, {
       ...options, headers, cache: 'no-store', redirect: 'error',
-      signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+      signal: options.signal && timeout ? AbortSignal.any([options.signal, timeout]) : options.signal || timeout,
     });
   } catch {
     throw new Error('Could not reach Vision. Check the Pod, HTTP proxy URL and CORS settings.');
@@ -63,16 +66,14 @@ async function readPreviewFrames(body: ReadableStream<Uint8Array>, show: (frame:
       bytes.set(value, pending.length);
       const view = new DataView(bytes.buffer);
       let offset = 0;
-      let latest: Uint8Array<ArrayBuffer> | undefined;
       while (offset + 4 <= bytes.length) {
         const length = view.getUint32(offset);
         if (!length || length > 2_000_000) throw new Error('Invalid Vision preview frame');
         if (offset + 4 + length > bytes.length) break;
-        latest = bytes.slice(offset + 4, offset + 4 + length);
+        show(new Blob([bytes.slice(offset + 4, offset + 4 + length)], { type: 'image/jpeg' }));
         offset += 4 + length;
       }
       pending = bytes.slice(offset);
-      if (latest) show(new Blob([latest], { type: 'image/jpeg' }));
     }
   } finally {
     await reader.cancel().catch(() => undefined);
@@ -162,14 +163,28 @@ export function LiveVision({ organization, branch, notify }: {
       if (oldUrl) URL.revokeObjectURL(oldUrl);
     }
     async function streamPreview() {
+      if (finished || controller.signal.aborted) return;
+      const idle = new AbortController();
+      let watchdog = setTimeout(() => idle.abort(), 12000);
+      const buffer = new PreviewBuffer(showPreview);
+      let received = false;
       try {
-        const response = await visionRequest(connection!, headers, `${path}/preview/stream`, { signal: controller.signal });
+        const response = await visionRequest(connection!, headers, `${path}/preview/stream`, {
+          signal: AbortSignal.any([controller.signal, idle.signal]),
+        });
         if (response.body) await readPreviewFrames(response.body, image => {
+          received = true;
+          clearTimeout(watchdog);
+          watchdog = setTimeout(() => idle.abort(), 3000);
           streamFrameAt = Date.now();
-          showPreview(image);
+          buffer.push(image);
         });
       } catch { /* Continue with snapshots while the live connection is retried. */ }
-      if (!controller.signal.aborted && !finished) reconnect = setTimeout(streamPreview, 350);
+      finally {
+        clearTimeout(watchdog);
+        buffer.close();
+      }
+      if (!controller.signal.aborted && !finished) reconnect = setTimeout(streamPreview, received ? 0 : 500);
     }
     async function updatePreview(previewFrame: number) {
       previewPending = true;
@@ -183,7 +198,7 @@ export function LiveVision({ organization, branch, notify }: {
       finally { previewPending = false; }
     }
     async function poll() {
-      let delay = 900;
+      let delay = 250;
       try {
         const response = await visionRequest(connection!, headers, `${path}/live?after=${cursor}`, { signal: controller.signal });
         const next: Feed = await response.json();
@@ -512,7 +527,8 @@ export function LiveVision({ organization, branch, notify }: {
           {zones.map(zone => <button key={zone.zone_id} className="button" disabled={!preview || !!busy || !feed?.preview_size}
             onClick={() => void drawZone(zone)}>{zone.name} · {zone.zone_type}{!zone.camera_id ? ' · branch default' : ''}</button>)}
         </div>}
-        {feed && <p className="vision-progress"><strong>{feed.run.status}</strong> · {feed.run.frame} {feed.run.total > 0 ? `of ${feed.run.total} ` : ''}frames processed</p>}
+        {feed && <p className="vision-progress"><strong>{feed.run.status}</strong> · {feed.run.total > 0
+          ? `Source frame ${feed.run.frame} of ${feed.run.total} · live sampling` : `${feed.run.frame} frames analysed`}</p>}
         {pollError && <p className="vision-error" role="status">{pollError}</p>}
         {feed?.run.error && <p className="vision-error" role="alert">{feed.run.error}</p>}
       </section>
@@ -525,7 +541,10 @@ export function LiveVision({ organization, branch, notify }: {
           {event.evidence?.evidence_type === 'shelf_to_body_motion' && <p className="helper">
             {event.evidence.bag_gap_recovered ? 'Bag seen before and after a gap' : 'Hand movement'} · {event.evidence.contact_observations} wrist observations. Item unverified.
           </p>}
-          {event.evidence?.evidence_type === 'visible_item_trajectory' && <p className="helper">Item tracked from shelf until obscured.</p>}
+          {event.evidence?.evidence_type === 'visible_item_trajectory' && <p className="helper">Item tracked until obscured. Bag entry unverified.</p>}
+          {event.evidence?.evidence_type === 'item_bag_crossing' && <p className="helper">
+            Tracked {event.evidence.item_class} · {event.evidence.observed_frames} observations · {event.evidence.entry_observations} inside the bag outline. Hand withdrew without the visible item. Review footage.
+          </p>}
           <small>{event.severity}{event.metadata?.frame_number ? ` · frame ${event.metadata.frame_number}` : ''}</small>
           {event.acknowledged_at ? <span className="badge green">Acknowledged</span> : <button className="text-btn" onClick={() => void acknowledge(event)}>Acknowledge</button>}
         </article>) : <p className="vision-empty">Alerts appear here as the detector raises them.</p>}</div>

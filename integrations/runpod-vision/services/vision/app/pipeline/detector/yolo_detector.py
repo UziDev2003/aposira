@@ -154,6 +154,37 @@ class YOLODetector:
                     combined.append(item)
         return combined
 
+    def hand_products(self, frame, tracks, poses, classes, existing):
+        """Look for small products at native resolution before resizing for YOLO."""
+        products = [c for c in classes if c and c not in BAG_CLASSES]
+        crops = []
+        height, width = frame.shape[:2]
+        for person in tracks:
+            pose = poses.get(person.track_id)
+            if pose is None:
+                continue
+            radius = max(32, int((person.bbox[3] - person.bbox[1]) * 0.35))
+            for x, y, score in pose[9:11]:
+                if score < 0.5 or len(crops) >= 4:
+                    continue
+                left, top = max(0, int(x) - radius), max(0, int(y) - radius)
+                crop = frame[top:min(height, int(y) + radius), left:min(width, int(x) + radius)]
+                if min(crop.shape[:2]) >= 40:
+                    crops.append((crop, left, top, x, y, radius))
+        if not crops or not products:
+            return []
+        results = self._predict([c[0] for c in crops], products, max_det=8,
+                                confidence=max(0.55, self.confidence_threshold))
+        found = []
+        for result, (_, left, top, x, y, radius) in zip(results, crops):
+            for item in self._parse_result(result, left, top):
+                if np.hypot(item.center[0] - x, item.center[1] - y) > radius * 0.45:
+                    continue
+                if not any(o.class_id == item.class_id and _overlap(o, item) > 0.35
+                           for o in [*existing, *found]):
+                    found.append(item)
+        return found
+
     def get_performance_stats(self) -> Dict[str, float]:
         if not self.inference_times:
             return {"avg_inference_ms": 0.0, "fps": 0.0, "frames_processed": 0}

@@ -30,6 +30,7 @@ import math
 import hashlib
 import numpy as np
 from app.pipeline.analytics.concealment_motion import BAG_CLASSES, ConcealmentMotion
+from app.pipeline.analytics.item_transfer import ItemTransfer
 
 try:
     import cv2
@@ -996,6 +997,7 @@ class SuspiciousActivityDetector:
         self.unpaid_exit = PossibleUnpaidExitDetector(d.possible_unpaid_exit)
         self.concealment = PossibleConcealmentDetector(d.possible_concealment)
         self.concealment_motion = ConcealmentMotion()
+        self.item_transfer = ItemTransfer()
         self.last_errors = []
 
         self.anomaly_scorer = anomaly_scorer
@@ -1030,6 +1032,7 @@ class SuspiciousActivityDetector:
         camera_id: str = "cam_01",
         wrist_observations: Optional[Dict] = None,
         uncertain_bags: Optional[list] = None,
+        zoom_items: Optional[list] = None,
     ) -> List[SuspiciousActivity]:
         ts = timestamp or time.time()
         activities: List[SuspiciousActivity] = []
@@ -1137,6 +1140,28 @@ class SuspiciousActivityDetector:
                     ))
         except Exception as error:
             self.last_errors.append(str(error))
+
+        try:
+            if wrist_observations is not None and self.concealment.config.enabled:
+                shelves = [z for z in zones.values() if z.zone_type == "shelf"]
+                for person, wrist_id, evidence in self.item_transfer.update(
+                    tracks, shelves, [*(detections or []), *(zoom_items or [])], wrist_observations, frame, ts, camera_id,
+                ):
+                    if not self.cooldowns.can_emit("item_bag_crossing", (camera_id, person.track_id),
+                                                  ts, self.concealment.config.cooldown_seconds):
+                        continue
+                    evidence["hand"] = "left" if wrist_id == 9 else "right"
+                    activities.append(SuspiciousActivity(
+                        activity_id=f"{camera_id}_entry_{person.track_id}_{int(ts * 1000)}",
+                        activity_type=ActivityType.POSSIBLE_CONCEALMENT,
+                        severity=Severity.HIGH, confidence=min(float(person.confidence), evidence["minimum_confidence"]),
+                        track_id=person.track_id, zone_id=evidence["shelf_zone"],
+                        zone_name=zones[evidence["shelf_zone"]].name, camera_id=camera_id, timestamp=ts,
+                        message=f"Possible concealment: tracked {evidence['item_class']} crossed the bag opening and disappeared from view. Review the video.",
+                        evidence=evidence, rule_violations=["possible_concealment:item_bag_crossing"],
+                    ))
+        except Exception as error:
+            self.last_errors.append(f"Item tracking: {error}")
 
         try:
             activities.extend(self.concealment.update(

@@ -277,11 +277,11 @@ class VisionWorker:
             # run as failed instead of leaving it stuck on "running".
             import cv2
 
-            if live_source:
-                def publish_live(index, captured, frame):
-                    overlay_time, boxes = overlay
-                    self._publish_preview(cv2, run_id, index, frame, boxes if captured - overlay_time < 0.25 else ())
+            def publish_live(index, captured, frame):
+                overlay_time, boxes = overlay
+                self._publish_preview(cv2, run_id, index, frame, boxes if captured - overlay_time < 0.25 else ())
 
+            if live_source:
                 live_capture = LatestCapture(cv2, source, stop, publish_live)
 
             zones = load_zones_from_db(session, organization_id, branch_id, camera_id)
@@ -316,6 +316,10 @@ class VisionWorker:
                 read_fps = capture.get(cv2.CAP_PROP_FPS)
                 if math.isfinite(read_fps) and read_fps > 0:
                     fps = read_fps
+                if options.get("temporary_upload") and 1 <= read_fps <= 240:
+                    live_capture = LatestCapture(cv2, source, stop, publish_live,
+                                                 file_capture=capture, fps=fps)
+                    capture = None  # the reader now owns the decoder
             run_store.update(run_id, frame=0, total=total_frames, status="running")
             session.commit()
 
@@ -332,6 +336,7 @@ class VisionWorker:
             shelf_zones = [zone for zone in zones if zone.zone_type == "shelf"]
             detect_for_tracking = getattr(detector, "detect_for_tracking", None)
             detect_shelf_items = getattr(detector, "detect_shelf_items", None)
+            hand_products = getattr(detector, "hand_products", None)
             source_frame = 0
             while not stop.is_set():
                 if live_capture is not None:
@@ -364,11 +369,18 @@ class VisionWorker:
                 activities: list = []
                 if sus_detector is not None:
                     wrist_observations = None
+                    zoom_items = []
                     if retail_pose is not None:
                         try:
                             wrist_observations = retail_pose.sample(frame, tracking_result.tracks, shelf_zones, timestamp)
                         except Exception as exc:
                             report("concealment_pose", str(exc))
+                    if wrist_observations and hand_products:
+                        try:
+                            zoom_items = hand_products(frame, tracking_result.tracks, wrist_observations,
+                                                       class_ids, detections)
+                        except Exception as exc:
+                            report("hand_products", str(exc))
                     try:
                         activities = sus_detector.detect(
                             tracks=tracking_result.tracks,
@@ -380,6 +392,7 @@ class VisionWorker:
                             camera_id=camera_id,
                             wrist_observations=wrist_observations,
                             uncertain_bags=uncertain_bags,
+                            zoom_items=zoom_items,
                         )
                     except Exception as exc:
                         report("suspicious_activity", str(exc))
@@ -428,7 +441,7 @@ class VisionWorker:
                     elapsed = max(now - start_time, 1e-3)
                     run_store.update(
                         run_id,
-                        frame=frame_count,
+                        frame=frame_count if live_source else source_frame,
                         total=total_frames,
                         status="running",
                         summary=self._summary(pipeline, frame_count, elapsed),
@@ -436,7 +449,8 @@ class VisionWorker:
                     session.commit()
                     last_progress = now
 
-            run_store.update(run_id, frame=frame_count, total=total_frames or (0 if live_source else frame_count),
+            run_store.update(run_id, frame=frame_count if live_source else source_frame,
+                             total=total_frames or (0 if live_source else source_frame),
                              status="stopped" if stop.is_set() else "completed",
                              summary=self._summary(pipeline, frame_count, time.monotonic() - start_time)
                              if frame_count else None)

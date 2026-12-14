@@ -15,6 +15,29 @@ from tests.test_worker import _wait_for_settle
 SCOPE = {"X-Organization-Id": ORG, "X-Branch-Id": BRANCH}
 
 
+def test_preview_lasts_until_worker_finishes(monkeypatch):
+    import asyncio
+    from contextlib import nullcontext
+    from app.api import runs
+    elapsed = 0.0
+
+    async def advance(_delay):
+        nonlocal elapsed
+        elapsed += 15
+
+    monkeypatch.setattr(runs, "get_session_factory", lambda: nullcontext)
+    monkeypatch.setattr(runs, "get_run", lambda *args: None)
+    monkeypatch.setattr(runs, "asyncio", SimpleNamespace(sleep=advance))
+    monkeypatch.setattr(runs, "time", SimpleNamespace(monotonic=lambda: elapsed), raising=False)
+    monkeypatch.setattr(runs.worker, "preview", lambda _: (int(elapsed) + 1, b'jpeg', 8, 8))
+    monkeypatch.setattr(runs.worker, "is_active", lambda _: elapsed < 75)
+
+    async def read():
+        return [frame async for frame in runs.stream_preview("test").body_iterator]
+
+    assert asyncio.run(read()) == [struct.pack("!I", 4) + b'jpeg'] * 6
+
+
 def test_concealment_is_visible_before_the_upload_finishes(client, monkeypatch, tmp_path):
     cv2 = pytest.importorskip("cv2")
     np = pytest.importorskip("numpy")

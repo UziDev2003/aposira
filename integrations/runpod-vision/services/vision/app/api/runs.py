@@ -6,7 +6,6 @@ import os
 import asyncio
 import struct
 import tempfile
-import time
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlsplit
@@ -257,19 +256,20 @@ def stream_preview(run_id: str, scope: Scope = Depends(resolve_scope)):
 
     async def frames():
         previous = 0
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
+        # StreamingResponse cancels this generator on disconnect. A fixed
+        # deadline here forced every viewer to miss a round trip every 30 s.
+        while True:
             preview = worker.preview(run_id)
             if preview is not None and preview[0] != previous:
                 previous, jpeg = preview[:2]
                 yield struct.pack("!I", len(jpeg)) + jpeg
             if not worker.is_active(run_id):
                 return
-            await asyncio.sleep(0.045)
+            await asyncio.sleep(0.012)
 
     return StreamingResponse(
         frames(), media_type="application/octet-stream",
-        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        headers={"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"},
     )
 
 
