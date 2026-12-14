@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import update
 
 from apocore.app import create_app
-from apocore.database import get_session_factory, wait_for_database
+from apocore.database import get_engine, get_session_factory, wait_for_database
 from apocore.settings import get_settings
 
 from app.api import analytics, cameras, events, runs, zones
@@ -35,6 +35,12 @@ settings = get_settings()
 async def lifespan(app):
     """Wait for the database, then make sure the schema exists."""
     wait_for_database()
+    engine = get_engine()
+    if engine.dialect.name == "sqlite" and os.getenv("VISION_SQLITE_WAL") == "1":
+        # Enable once before any workers open transactions. Use local disks only.
+        with engine.connect() as db:
+            mode = db.exec_driver_sql("PRAGMA journal_mode=WAL").scalar()
+            logger.info("Vision SQLite journal mode is %s", mode)
     if settings.auto_create_schema:
         create_schema()
     else:

@@ -10,6 +10,7 @@ from math import dist
 
 import numpy as np
 
+from .package_trail import PackageTrail
 from .concealment_motion import BAG_CLASSES, ConcealmentMotion
 
 
@@ -47,13 +48,20 @@ class ItemTransfer:
 
     def __init__(self):
         self.pending = {}
+        self.packages = PackageTrail()
 
     def update(self, tracks, shelves, objects, poses, frame, now, camera):
         self.pending = {k: p for k, p in self.pending.items()
                         if now - p.started < 6 and now - p.seen <= (1.6 if p.entered >= 2 else 0.36)}
         if frame is None or not shelves or poses is None:
             return
-        bags = [o for o in objects if o.class_id in BAG_CLASSES and o.confidence >= 0.50]
+        # A single bag often has both a backpack and handbag prediction.
+        # Collapse only overlapping detections, preserving genuinely ambiguous bags.
+        bags = []
+        for obj in sorted((o for o in objects if o.class_id in BAG_CLASSES and o.confidence >= .5),
+                          key=lambda o: -o.confidence):
+            if not any(ConcealmentMotion._same_box(b.bbox, obj.bbox) for b in bags):
+                bags.append(obj)
         products = [(o, _appearance(frame, o)) for o in objects
                     if o.class_id != 0 and o.class_id not in BAG_CLASSES and o.confidence >= 0.5]
         hands = []
@@ -65,6 +73,7 @@ class ItemTransfer:
             for side in (9, 10):
                 if pose[side][2] >= 0.5:
                     hands.append((person, side, pose[side][:2], max(6, 0.14 * height)))
+        yield from self.packages.update(frame, hands, shelves, bags, now, camera)
         for person, side, wrist, reach in hands:
             key = camera, person.track_id, side
             state = self.pending.get(key)

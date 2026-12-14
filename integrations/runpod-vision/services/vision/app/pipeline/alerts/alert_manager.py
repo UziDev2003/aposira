@@ -75,8 +75,9 @@ class AlertManager:
         ts = time.time()
         key = f"{camera_id}:{alert_type}:{zone_id or '_'}:{track_id}"
         # A pending motion alert must never suppress stronger product evidence.
-        if (evidence or {}).get("evidence_type") == "item_bag_crossing":
-            key += ":item_bag_crossing"
+        kind = (evidence or {}).get("evidence_type")
+        if kind in ("item_bag_crossing", "package_at_rim"):
+            key += f":{kind}"
         if key in self.last_alert and ts - self.last_alert[key] < self.rate_limit:
             return None
         self.last_alert[key] = ts

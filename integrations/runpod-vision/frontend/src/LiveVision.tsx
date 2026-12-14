@@ -1,3 +1,4 @@
+import { addToWall, cameraIds, wallSize } from './cameraWall';
 import { memo, useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { BellRing, Camera, CircleAlert, Flame, Square, Video } from 'lucide-react';
 import './vision.css';
@@ -94,53 +95,16 @@ const HeatmapOverlay = memo(function HeatmapOverlay({ heatmap, width, height }: 
   </svg>;
 });
 
-export function LiveVision({ organization, branch, notify }: {
-  organization: string; branch: string; notify: (message: string) => void;
-}) {
-  const [url, setUrl] = useState(() => localStorage.getItem('aposira.vision.url') ?? '');
-  const [key, setKey] = useState('');
-  const [connection, setConnection] = useState<Connection | null>(null);
-  const [mode, setMode] = useState<'upload' | 'rtsp'>('upload');
-  const [camera, setCamera] = useState('main-camera');
-  const [rtsp, setRtsp] = useState('');
-  const [file, setFile] = useState<File | null>(null);
-  const [runs, setRuns] = useState<Run[]>([]);
-  const [runId, setRunId] = useState('');
+
+function useMonitor(connection: Connection | null, organization: string, branch: string, runId: string,
+  announceInitial: boolean, acknowledged: Set<string>, receive: (events: VisionEvent[], announce: boolean) => void) {
   const [feed, setFeed] = useState<Feed | null>(null);
-  const [events, setEvents] = useState<VisionEvent[]>([]);
-  const [busy, setBusy] = useState('');
-  const [error, setError] = useState('');
   const [pollError, setPollError] = useState('');
   const [preview, setPreview] = useState('');
-  const [showHeatmap, setShowHeatmap] = useState(false);
-  const [heatmap, setHeatmap] = useState<Heatmap | null>(null);
-  const [heatmapStatus, setHeatmapStatus] = useState('');
-  const [zones, setZones] = useState<Zone[]>([]);
-  const [draft, setDraft] = useState<ZoneDraft | null>(null);
-  const [sound, setSound] = useState(false);
-  const audio = useRef<AudioContext | null>(null);
-  const soundEnabled = useRef(false);
-  const notifyRef = useRef(notify);
-  notifyRef.current = notify;
-  const [urgent, setUrgent] = useState<VisionEvent | null>(null);
-  const announceInitial = useRef(false);
-  const acknowledgeLocally = useRef(new Set<string>());
-  const scope = { 'X-Organization-Id': organization, 'X-Branch-Id': branch };
-  const payloadScope = { organization_id: organization, branch_id: branch };
-
-  function selectRun(id: string, announce = false) {
-    announceInitial.current = announce;
-    setEvents([]);
-    setFeed(null);
-    setUrgent(null);
-    setPollError('');
-    setDraft(null);
-    setShowHeatmap(false);
-    setHeatmap(null);
-    setRunId(id);
-  }
-
+  const onEvents = useRef(receive);
+  onEvents.current = receive;
   useEffect(() => {
+    setFeed(null); setPollError(''); setPreview('');
     if (!connection || !runId) return;
     const controller = new AbortController();
     const headers = { 'X-Organization-Id': organization, 'X-Branch-Id': branch };
@@ -153,7 +117,7 @@ export function LiveVision({ organization, branch, notify }: {
     let streamEnded = false;
     let finished = false;
     let streamFrameAt = 0;
-    let announce = announceInitial.current;
+    let announce = announceInitial;
     let timer: ReturnType<typeof setTimeout>;
     let reconnect: ReturnType<typeof setTimeout>;
     function showPreview(image: Blob) {
@@ -212,29 +176,10 @@ export function LiveVision({ organization, branch, notify }: {
         setFeed(next);
         setPollError('');
         cursor = next.after;
-        const received = next.events.map(event => acknowledgeLocally.current.has(event.alert_id) ? { ...event, acknowledged_at: Date.now() / 1000 } : event);
+        const received = next.events.map(event => acknowledged.has(event.alert_id) ? { ...event, acknowledged_at: Date.now() / 1000 } : event);
         if (received.length) {
           const newest = [...received].reverse();
-          setEvents(previous => [...newest, ...previous].slice(0, 200));
-          const review = newest.find(event => !event.acknowledged_at && event.evidence?.evidence_type === 'item_bag_crossing')
-            ?? newest.find(event => !event.acknowledged_at &&
-              ['possible_concealment', 'possible_unpaid_exit'].includes(event.alert_type));
-          if (review) {
-            setUrgent(review);
-            if (announce) {
-              notifyRef.current(`Vision review: ${review.alert_type.replaceAll('_', ' ')}`);
-              const context = audio.current;
-              if (context && soundEnabled.current && context.state === 'running') {
-                const tone = context.createOscillator();
-                const gain = context.createGain();
-                tone.frequency.value = 740;
-                gain.gain.value = 0.12;
-                tone.connect(gain).connect(context.destination);
-                tone.start();
-                tone.stop(context.currentTime + 0.22);
-              }
-            }
-          }
+          onEvents.current(newest, announce);
         }
         announce = true;
         finished = next.run.status !== 'running';
@@ -265,6 +210,111 @@ export function LiveVision({ organization, branch, notify }: {
     };
   }, [connection, organization, branch, runId]);
 
+
+  return { feed: feed?.run.id === runId ? feed : null, preview, pollError };
+}
+
+type Monitor = ReturnType<typeof useMonitor>;
+type TileProps = {run: Run; selected: boolean; open: () => void; hide: () => void; stop: () => void};
+function Tile({run, selected, open, hide, stop, monitor, message}: TileProps & {monitor: Monitor; message?: string}) {
+  const current = monitor.feed?.run ?? run;
+  return <article className="card vision-tile" data-selected={selected}>
+    <div className="vision-panel-header"><strong>{run.camera_id}</strong>
+      <span className="badge">{current.status} · {monitor.feed?.preview_frame ?? current.frame}</span></div>
+    <button className="wall-frame" type="button" onClick={open} aria-label={'Inspect ' + run.camera_id}>
+      {monitor.preview ? <img src={monitor.preview} alt={run.camera_id + ' live preview'}/> : 'Waiting for preview'}
+    </button>
+    {(monitor.pollError || current.error) && <p className="vision-error">{monitor.pollError || current.error}</p>}
+    {message && <p role="alert" className="wall-alert">{message}</p>}
+    <div className="vision-panel-header">
+      <button className="text-btn" onClick={open} disabled={selected}>{selected ? 'Selected' : 'Inspect'}</button>
+      {current.status === 'running' && <button className="text-btn" onClick={stop}>Stop</button>}
+      <button className="text-btn" onClick={hide}>Hide</button>
+    </div>
+  </article>;
+}
+
+function OtherCamera(props: TileProps & {connection: Connection; organization: string; branch: string;
+  acknowledged: Set<string>; alert: (message: string) => void}) {
+  const [review, setReview] = useState<VisionEvent>();
+  const monitor = useMonitor(props.connection, props.organization, props.branch, props.run.id, true,
+    props.acknowledged, events => {
+      const event = events.find(e => !e.acknowledged_at && ['possible_concealment', 'possible_unpaid_exit'].includes(e.alert_type));
+      if (event) {
+        setReview(event);
+        props.alert(props.run.camera_id + ' · ' + event.message);
+      }
+    });
+  return <Tile {...props} monitor={monitor} message={review?.message}/>;
+}
+
+export function LiveVision({ organization, branch, notify }: {
+  organization: string; branch: string; notify: (message: string) => void;
+}) {
+  const [url, setUrl] = useState(() => localStorage.getItem('aposira.vision.url') ?? '');
+  const [key, setKey] = useState('');
+  const [connection, setConnection] = useState<Connection | null>(null);
+  const [mode, setMode] = useState<'upload' | 'rtsp'>('upload');
+  const [camera, setCamera] = useState('main-camera');
+  const [rtsp, setRtsp] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
+  const [wall, setWall] = useState<string[]>([]);
+  const [runs, setRuns] = useState<Run[]>([]);
+  const [runId, setRunId] = useState('');
+  const [events, setEvents] = useState<VisionEvent[]>([]);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [showHeatmap, setShowHeatmap] = useState(false);
+  const [heatmap, setHeatmap] = useState<Heatmap | null>(null);
+  const [heatmapStatus, setHeatmapStatus] = useState('');
+  const [zones, setZones] = useState<Zone[]>([]);
+  const [draft, setDraft] = useState<ZoneDraft | null>(null);
+  const [sound, setSound] = useState(false);
+  const audio = useRef<AudioContext | null>(null);
+  const soundEnabled = useRef(false);
+  const notifyRef = useRef(notify);
+  notifyRef.current = notify;
+  const [urgent, setUrgent] = useState<VisionEvent | null>(null);
+  const announceInitial = useRef(false);
+  const acknowledgeLocally = useRef(new Set<string>());
+  const scope = { 'X-Organization-Id': organization, 'X-Branch-Id': branch };
+  const payloadScope = { organization_id: organization, branch_id: branch };
+
+  function selectRun(id: string, announce = false) {
+    announceInitial.current = announce;
+    setEvents([]);
+    setUrgent(null);
+    setDraft(null);
+    setShowHeatmap(false);
+    setHeatmap(null);
+    setRunId(id);
+  }
+
+  const monitor = useMonitor(connection, organization, branch, runId, announceInitial.current,
+    acknowledgeLocally.current, (newest, announce) => {
+          setEvents(previous => [...newest, ...previous].slice(0, 200));
+          const review = newest.find(event => !event.acknowledged_at && event.evidence?.evidence_type === 'item_bag_crossing')
+            ?? newest.find(event => !event.acknowledged_at && event.evidence?.evidence_type === 'package_at_rim')
+            ?? newest.find(event => !event.acknowledged_at &&
+              ['possible_concealment', 'possible_unpaid_exit'].includes(event.alert_type));
+          if (review) {
+            setUrgent(review);
+            if (announce) {
+              notifyRef.current(`Vision review: ${review.alert_type.replaceAll('_', ' ')}`);
+              const context = audio.current;
+              if (context && soundEnabled.current && context.state === 'running') {
+                const tone = context.createOscillator();
+                const gain = context.createGain();
+                tone.frequency.value = 740;
+                gain.gain.value = 0.12;
+                tone.connect(gain).connect(context.destination);
+                tone.start();
+                tone.stop(context.currentTime + 0.22);
+              }
+            }
+          }
+    });
+  const {feed, preview, pollError} = monitor;
   const runStatus = feed?.run.status;
   useEffect(() => {
     if (!showHeatmap || !connection?.heatmap || !runId) return;
@@ -340,6 +390,7 @@ export function LiveVision({ organization, branch, notify }: {
       localStorage.setItem('aposira.vision.url', next.root);
       setConnection(next);
       setRuns(recent);
+      setWall(recent.filter(run => run.status === "running").slice(0, wallSize).map(run => run.id));
       selectRun(recent.find(run => run.status === 'running')?.id ?? recent[0]?.id ?? '');
     } catch (problem) { setError((problem as Error).message); }
     finally { setBusy(''); }
@@ -351,41 +402,54 @@ export function LiveVision({ organization, branch, notify }: {
     setBusy('start');
     setError('');
     try {
-      let response: Response;
-      const cameraId = camera.trim();
-      if (!cameraId) throw new Error('Enter a camera ID.');
-      if (mode === 'upload') {
-        if (!file?.size || file.size > connection.maxUpload) throw new Error('Choose a nonempty video up to 50 MiB.');
-        const form = new FormData();
-        form.append('camera_id', cameraId);
-        form.append('file', file);
-        response = await visionRequest(connection, scope, '/runs/upload', { method: 'POST', body: form });
-      } else {
-        const source = new URL(rtsp.trim());
-        if (!['rtsp:', 'rtsps:'].includes(source.protocol) || !source.hostname) throw new Error('Enter a reachable rtsp:// or rtsps:// camera URL.');
-        const exists = await visionRequest(connection, scope, '/cameras');
-        const cameras: { camera_id: string }[] = (await exists.json()).data;
-        if (!cameras.some(item => item.camera_id === cameraId)) {
-          await visionRequest(connection, scope, '/cameras', { method: 'POST', body: JSON.stringify({
-            ...payloadScope, camera_id: cameraId, name: cameraId, source_type: 'rtsp',
+      const target = connection;
+      const names = cameraIds(camera, mode === 'upload' ? files.length : 1);
+      if (mode === 'upload' && files.some(f => !f.size || f.size > target.maxUpload))
+        throw new Error('Each file must be nonempty and within the upload limit.');
+      const keep = wall.filter(id => !runs.some(r => r.id === id && names.includes(r.camera_id)));
+      if (keep.length + names.length > wallSize) throw new Error('Hide a camera to make room on the four-camera wall.');
+      const jobs = await Promise.allSettled(names.map(async (cameraId, index): Promise<Run> => {
+        let response: Response;
+        if (mode === 'upload') {
+          const file = files[index];
+          const form = new FormData();
+          form.append('camera_id', cameraId);
+          form.append('file', file);
+          response = await visionRequest(target, scope, '/runs/upload', { method: 'POST', body: form });
+        } else {
+          const source = new URL(rtsp.trim());
+          if (!['rtsp:', 'rtsps:'].includes(source.protocol) || !source.hostname) throw new Error('Enter a reachable rtsp:// or rtsps:// camera URL.');
+          const exists = await visionRequest(target, scope, '/cameras');
+          const cameras: { camera_id: string }[] = (await exists.json()).data;
+          if (!cameras.some(item => item.camera_id === cameraId)) {
+            await visionRequest(target, scope, '/cameras', { method: 'POST', body: JSON.stringify({
+              ...payloadScope, camera_id: cameraId, name: cameraId, source_type: 'rtsp',
+            }) });
+          }
+          response = await visionRequest(target, scope, '/runs', { method: 'POST', body: JSON.stringify({
+            ...payloadScope, camera_id: cameraId, source_type: 'rtsp', source_url: source.href,
           }) });
         }
-        response = await visionRequest(connection, scope, '/runs', { method: 'POST', body: JSON.stringify({
-          ...payloadScope, camera_id: cameraId, source_type: 'rtsp', source_url: source.href,
-        }) });
+        const result = await response.json();
+        return { id: result.run_id, camera_id: cameraId, status: 'running', frame: 0, total: 0, error: '' };
+      }));
+      const added = jobs.flatMap(job => job.status === 'fulfilled' ? [job.value] : []);
+      if (added.length) {
+        setRuns(previous => [...added, ...previous]);
+        const updated = wall.filter(id => !runs.some(r => r.id === id && added.some(a => a.camera_id === r.camera_id)));
+        setWall(addToWall(updated, added.map(r => r.id)));
+        selectRun(added[0].id, true);
       }
-      const result = await response.json();
-      setRuns(previous => [{ id: result.run_id, camera_id: cameraId, status: 'running', frame: 0, total: 0, error: '' }, ...previous]);
-      selectRun(result.run_id, true);
+      setError(jobs.map((job, i) => job.status === 'rejected' ? names[i] + ' — ' + job.reason.message : '').filter(Boolean).join(' · '));
     } catch (problem) { setError((problem as Error).message); }
     finally { setBusy(''); }
   }
 
-  async function stop() {
+  async function stop(id = runId) {
     if (!connection) return;
     setBusy('stop');
     setError('');
-    try { await visionRequest(connection, scope, `/runs/${encodeURIComponent(runId)}/stop`, { method: 'POST' }); }
+    try { await visionRequest(connection, scope, `/runs/${encodeURIComponent(id)}/stop`, { method: 'POST' }); }
     catch (problem) { setError((problem as Error).message); }
     finally { setBusy(''); }
   }
@@ -470,7 +534,7 @@ export function LiveVision({ organization, branch, notify }: {
   const previewSize = feed?.preview_size;
   return <div className="vision-workspace">
     {error && <p className="vision-error" role="alert">{error}</p>}
-    {urgent && <div className="vision-alert" role="alert"><BellRing size={22}/><div><strong>Review requested</strong><p>{urgent.message}</p></div><button className="button" onClick={() => void acknowledge(urgent)}>Acknowledge</button></div>}
+    {urgent && <div className="vision-alert" role="alert"><BellRing size={22}/><div><strong>{feed?.run.camera_id} · Review requested</strong><p>{urgent.message}</p></div><button className="button" onClick={() => void acknowledge(urgent)}>Acknowledge</button></div>}
     <section className="card vision-config">
       <h2><Camera size={19}/> Vision API connection</h2>
       <form className="vision-form" onSubmit={connect}>
@@ -483,13 +547,31 @@ export function LiveVision({ organization, branch, notify }: {
         <form className="vision-form" onSubmit={start}>
           <label className="field"><span>Source type</span><select value={mode} onChange={event => setMode(event.target.value === 'rtsp' ? 'rtsp' : 'upload')}><option value="upload">Uploaded video</option><option value="rtsp">RTSP camera</option></select></label>
           <label className="field"><span>Camera ID</span><input required maxLength={128} value={camera} onChange={event => setCamera(event.target.value)}/></label>
-          {mode === 'upload' ? <label className="field"><span>Video file (50 MiB max)</span><input required type="file" accept=".mp4,.mov,.avi,.mkv,.webm" onChange={event => setFile(event.target.files?.[0] ?? null)}/></label> :
+          {mode === 'upload' ? <label className="field"><span>Video files · up to 4, 50 MiB each</span><input required multiple type="file" accept=".mp4,.mov,.avi,.mkv,.webm" onChange={event => setFiles(Array.from(event.target.files ?? []))}/></label> :
             <label className="field"><span>RTSP URL</span><input required type="password" autoComplete="off" value={rtsp} placeholder="rtsp://camera:554/stream" onChange={event => setRtsp(event.target.value)}/></label>}
-          <button className="button primary" disabled={!!busy || active}><Video size={16}/>{busy === 'start' ? 'Starting…' : 'Start monitoring'}</button>
+          <button className="button primary" disabled={!!busy}><Video size={16}/>{busy === 'start' ? 'Starting…' : 'Start monitoring'}</button>
         </form>
+        {mode === 'upload' && files.length > 1 && <p className="helper">{files.map((file,i) =>
+          (camera.trim() + (i ? '-' + (i+1) : '')) + ' → ' + file.name).join(' · ')}</p>}
+        <p className="helper">Use a distinct camera ID for each feed. Draw a shelf zone for each camera before testing transfers. Reuse its ID to keep the zone.</p>
         {runs.length > 0 && <label className="field vision-runs"><span>Recent runs</span><select value={runId} onChange={event => selectRun(event.target.value)}><option value="">Select a run</option>{runs.map(run => <option key={run.id} value={run.id}>{run.camera_id} · {run.id.slice(0, 8)}</option>)}</select></label>}
+        {runId && !wall.includes(runId) && <button className="text-btn" disabled={wall.length >= wallSize || !!busy}
+          onClick={() => setWall(addToWall(wall, [runId]))}>Show selected run on wall</button>}
       </>}
     </section>
+    {connection && wall.length > 0 && <section aria-label="Camera wall">
+      <div className="vision-panel-header"><strong>Camera wall · {wall.length} / {wallSize}</strong>
+      <span className="helper">Inspect a feed below. Hiding keeps it running.</span></div>
+      <div className="camera-wall">{wall.map(id => {
+        const run = runs.find(r => r.id === id);
+        if (!run) return null;
+        const props = {run, selected: id === runId, open: () => { if (id !== runId) selectRun(id); }, stop: () => void stop(id),
+          hide: () => { if (!busy) setWall(current => current.filter(x => x !== id)); }};
+        return props.selected ? <Tile key={id} {...props} monitor={monitor} message={urgent?.message}/>
+          : <OtherCamera key={id} {...props} connection={connection} organization={organization}
+            branch={branch} acknowledged={acknowledgeLocally.current} alert={notify}/>;
+      })}</div>
+    </section>}
     <MotionExamples/>
     <div className="vision-columns">
       <section className="card vision-panel">
@@ -549,6 +631,9 @@ export function LiveVision({ organization, branch, notify }: {
           <p>{event.message}</p>
           {event.evidence?.evidence_type === 'shelf_to_body_motion' && <p className="helper">
             {event.evidence.bag_gap_recovered ? 'Bag seen before and after a gap' : 'Hand movement'} · {event.evidence.contact_observations} wrist observations. Item unverified.
+          </p>}
+          {event.evidence?.evidence_type === 'package_at_rim' && <p className="helper">
+            Color patch · {event.evidence.observed_frames} observations · {event.evidence.entry_observations} near the rim. Item identity and entry unverified.
           </p>}
           {event.evidence?.evidence_type === 'visible_item_trajectory' && <p className="helper">Item tracked until obscured. Bag entry unverified.</p>}
           {event.evidence?.evidence_type === 'item_bag_crossing' && <p className="helper">

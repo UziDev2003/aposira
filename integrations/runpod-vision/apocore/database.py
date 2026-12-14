@@ -42,6 +42,7 @@ def build_engine(settings: Optional[Settings] = None, url: Optional[str] = None)
     connect_args = {}
     if database_url.get_backend_name() == "sqlite":
         connect_args["check_same_thread"] = False
+        connect_args["timeout"] = 15
     return create_engine(database_url, connect_args=connect_args, **engine_kwargs)
 
 

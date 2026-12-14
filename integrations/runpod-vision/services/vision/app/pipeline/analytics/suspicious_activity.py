@@ -1147,18 +1147,23 @@ class SuspiciousActivityDetector:
                 for person, wrist_id, evidence in self.item_transfer.update(
                     tracks, shelves, [*(detections or []), *(zoom_items or [])], wrist_observations, frame, ts, camera_id,
                 ):
-                    if not self.cooldowns.can_emit("item_bag_crossing", (camera_id, person.track_id),
+                    kind = evidence["evidence_type"]
+                    crossing = kind == "item_bag_crossing"
+                    if not self.cooldowns.can_emit(kind, (camera_id, person.track_id),
                                                   ts, self.concealment.config.cooldown_seconds):
                         continue
                     evidence["hand"] = "left" if wrist_id == 9 else "right"
                     activities.append(SuspiciousActivity(
-                        activity_id=f"{camera_id}_entry_{person.track_id}_{int(ts * 1000)}",
+                        activity_id=f"{camera_id}_{kind}_{person.track_id}_{int(ts * 1000)}",
                         activity_type=ActivityType.POSSIBLE_CONCEALMENT,
-                        severity=Severity.HIGH, confidence=min(float(person.confidence), evidence["minimum_confidence"]),
+                        severity=Severity.HIGH if crossing else Severity.MEDIUM,
+                        confidence=min(float(person.confidence), evidence["minimum_confidence"]),
                         track_id=person.track_id, zone_id=evidence["shelf_zone"],
                         zone_name=zones[evidence["shelf_zone"]].name, camera_id=camera_id, timestamp=ts,
-                        message=f"Possible concealment: tracked {evidence['item_class']} crossed the bag opening and disappeared from view. Review the video.",
-                        evidence=evidence, rule_violations=["possible_concealment:item_bag_crossing"],
+                        message=(f"Tracked {evidence['item_class']} crossed the bag outline and disappeared. Review the video."
+                                 if crossing else "A matching color patch moved from the shelf to the bag opening "
+                                 "and disappeared as the hand withdrew. Check the video for a possible transfer."),
+                        evidence=evidence, rule_violations=[f"possible_concealment:{kind}"],
                     ))
         except Exception as error:
             self.last_errors.append(f"Item tracking: {error}")

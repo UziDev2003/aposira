@@ -22,6 +22,10 @@ export DATABASE_URL="${DATABASE_URL:-sqlite:///$data_dir/vision.db}"
 export PYTHONPATH="$service_dir:$project_dir"
 export PYTHONUNBUFFERED=1
 export YOLO_CONFIG_DIR="${YOLO_CONFIG_DIR:-$data_dir/ultralytics}"
+# SQLite WAL requires a local filesystem with shared memory support.
+case "$(stat -f -c %T "$data_dir" 2>/dev/null || true)" in
+  overlayfs|ext2/ext3|xfs|btrfs|tmpfs) export VISION_SQLITE_WAL="${VISION_SQLITE_WAL:-1}" ;;
+esac
 export VISION_UPLOAD_DIR="${VISION_UPLOAD_DIR:-$data_dir/uploads}"
 export VISION_SNAPSHOT_DIR="${VISION_SNAPSHOT_DIR:-$data_dir/snapshots}"
 export OPENCV_FFMPEG_CAPTURE_OPTIONS="${OPENCV_FFMPEG_CAPTURE_OPTIONS:-rtsp_transport;tcp}"
