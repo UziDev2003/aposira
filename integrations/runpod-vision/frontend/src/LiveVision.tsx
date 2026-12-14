@@ -100,11 +100,11 @@ function useMonitor(connection: Connection | null, organization: string, branch:
   announceInitial: boolean, acknowledged: Set<string>, receive: (events: VisionEvent[], announce: boolean) => void) {
   const [feed, setFeed] = useState<Feed | null>(null);
   const [pollError, setPollError] = useState('');
-  const [preview, setPreview] = useState('');
+  const [frameImage, setPreview] = useState<{ runId: string; url: string; image: Blob }>();
   const onEvents = useRef(receive);
   onEvents.current = receive;
   useEffect(() => {
-    setFeed(null); setPollError(''); setPreview('');
+    setFeed(null); setPollError(''); setPreview(undefined);
     if (!connection || !runId) return;
     const controller = new AbortController();
     const headers = { 'X-Organization-Id': organization, 'X-Branch-Id': branch };
@@ -124,7 +124,7 @@ function useMonitor(connection: Connection | null, organization: string, branch:
       if (controller.signal.aborted) return;
       const oldUrl = objectUrl;
       objectUrl = URL.createObjectURL(image);
-      setPreview(objectUrl);
+      setPreview({ runId, url: objectUrl, image });
       if (oldUrl) URL.revokeObjectURL(oldUrl);
     }
     async function streamPreview() {
@@ -200,7 +200,7 @@ function useMonitor(connection: Connection | null, organization: string, branch:
       }
       if (!controller.signal.aborted) timer = setTimeout(poll, delay);
     }
-    setPreview('');
+    setPreview(undefined);
     void poll();
     return () => {
       controller.abort();
@@ -211,7 +211,8 @@ function useMonitor(connection: Connection | null, organization: string, branch:
   }, [connection, organization, branch, runId]);
 
 
-  return { feed: feed?.run.id === runId ? feed : null, preview, pollError };
+  const displayed = frameImage?.runId === runId ? frameImage : undefined;
+  return { feed: feed?.run.id === runId ? feed : null, preview: displayed?.url ?? '', image: displayed?.image, pollError };
 }
 
 type Monitor = ReturnType<typeof useMonitor>;
@@ -458,18 +459,15 @@ export function LiveVision({ organization, branch, notify }: {
     finally { setBusy(''); }
   }
 
-  async function drawZone(zone?: Zone) {
-    if (!connection || !runId || !feed?.preview_size) return;
-    setBusy('zone-preview');
+  function drawZone(zone?: Zone) {
+    if (!connection || !runId || !feed?.preview_size || !monitor.image) return;
+    // A completed run can outlive the API preview cache. Give the editor its
+    // own URL so the next camera frame cannot revoke the image being edited.
+    const snapshotUrl = URL.createObjectURL(monitor.image);
     setError('');
-    try {
-      const response = await visionRequest(connection, scope, `/runs/${encodeURIComponent(runId)}/preview`);
-      const snapshotUrl = URL.createObjectURL(await response.blob());
-      setShowHeatmap(false);
-      setDraft({ existing: zone?.camera_id ? zone : undefined, name: zone?.name ?? '', type: zone?.zone_type ?? 'shelf',
-        points: zone?.polygon.map(point => point.map(Math.round).join(',')).join(' ') ?? '', snapshot: snapshotUrl });
-    } catch (problem) { setError((problem as Error).message); }
-    finally { setBusy(''); }
+    setShowHeatmap(false);
+    setDraft({ existing: zone?.camera_id ? zone : undefined, name: zone?.name ?? '', type: zone?.zone_type ?? 'shelf',
+      points: zone?.polygon.map(point => point.map(Math.round).join(',')).join(' ') ?? '', snapshot: snapshotUrl });
   }
 
   function addZonePoint(event: MouseEvent<SVGSVGElement>) {
