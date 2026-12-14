@@ -1,11 +1,13 @@
 import { memo, useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { BellRing, Camera, CircleAlert, Flame, Square, Video } from 'lucide-react';
 import './vision.css';
+import { MotionExamples } from './MotionExamples';
 
 type Run = { id: string; camera_id: string; status: string; frame: number; total: number; error: string };
 type VisionEvent = {
   alert_id: string; alert_type: string; severity: string; message: string; timestamp: number;
   metadata?: { frame_number?: number }; acknowledged_at?: number | null;
+  evidence?: { evidence_type?: string; bag_gap_recovered?: boolean; contact_observations?: number };
 };
 type Feed = {
   run: Run; events: VisionEvent[]; after: number; more: boolean; preview_frame: number | null;
@@ -464,6 +466,7 @@ export function LiveVision({ organization, branch, notify }: {
         {runs.length > 0 && <label className="field vision-runs"><span>Recent runs</span><select value={runId} onChange={event => selectRun(event.target.value)}><option value="">Select a run</option>{runs.map(run => <option key={run.id} value={run.id}>{run.camera_id} · {run.id.slice(0, 8)}</option>)}</select></label>}
       </>}
     </section>
+    <MotionExamples/>
     <div className="vision-columns">
       <section className="card vision-panel">
         <div className="vision-panel-header"><h2>Live preview</h2><div className="vision-actions">
@@ -519,6 +522,10 @@ export function LiveVision({ organization, branch, notify }: {
         <div className="vision-events">{events.length ? events.map(event => <article key={event.alert_id}>
           <div className="vision-event-head"><strong>{event.alert_type.replaceAll('_', ' ')}</strong><time>{new Date(event.timestamp * 1000).toLocaleTimeString()}</time></div>
           <p>{event.message}</p>
+          {event.evidence?.evidence_type === 'shelf_to_body_motion' && <p className="helper">
+            {event.evidence.bag_gap_recovered ? 'Bag seen before and after a gap' : 'Hand movement'} · {event.evidence.contact_observations} wrist observations. Item unverified.
+          </p>}
+          {event.evidence?.evidence_type === 'visible_item_trajectory' && <p className="helper">Item tracked from shelf until obscured.</p>}
           <small>{event.severity}{event.metadata?.frame_number ? ` · frame ${event.metadata.frame_number}` : ''}</small>
           {event.acknowledged_at ? <span className="badge green">Acknowledged</span> : <button className="text-btn" onClick={() => void acknowledge(event)}>Acknowledge</button>}
         </article>) : <p className="vision-empty">Alerts appear here as the detector raises them.</p>}</div>

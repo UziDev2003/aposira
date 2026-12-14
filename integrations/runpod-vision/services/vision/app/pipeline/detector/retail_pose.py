@@ -1,6 +1,7 @@
 """Estimate upper-body keypoints in a shopper crop near a calibrated shelf."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import cv2
@@ -10,7 +11,9 @@ from ultralytics import YOLO
 
 class RetailPose:
     def __init__(self, device: str, weights_directory: str | None = None):
-        model_name = "yolo26s-pose.pt"
+        model_name = os.getenv("VISION_POSE_MODEL") or "yolo26s-pose.pt"
+        if model_name not in ("yolo26s-pose.pt", "yolo26m-pose.pt"):
+            raise ValueError("Choose yolo26s-pose.pt or yolo26m-pose.pt for VISION_POSE_MODEL")
         self._model = YOLO(str(Path(weights_directory) / model_name) if weights_directory else model_name)
         self._device = device
         self._last_sample = float("-inf")

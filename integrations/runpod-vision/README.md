@@ -6,7 +6,7 @@ RunPod runs the Vision API and inference worker. The separately hosted dashboard
 
 When the concealment rule raises a flag, the worker commits the event immediately. The dashboard checks for new events approximately every second. The RTSP preview streams separately, using the newest camera frames at up to approximately 15 frames per second. If inference falls behind, it moves to the latest frame. Uploaded videos still analyze every frame. Use **Enable sound** during the monitoring session for an audible review alert.
 
-Vision tracks visible shelf items separately and checks for a return to the shelf before raising a concealment alert. It also reviews observed wrist motion from a calibrated shelf to a pocket or detected bag when the item itself is too small to track. The motion alert is marked for review and identifies its evidence in the event details. The YOLO pose weights download on first use or can be provided in `VISION_POSE_WEIGHTS_DIR`.
+Vision tracks visible shelf items separately and checks for a return to the shelf before raising a concealment alert. It also reviews observed wrist motion from a calibrated shelf to a pocket or detected bag when the item itself is too small to track. The motion alert is marked for review and identifies its evidence in the event details. See the [PoseLift evaluation and examples](../../docs/VISION-EVALUATION.md) for the compressed-video checks, model comparison and limitations.
 
 ## 1. Start Vision on the GPU Pod
 
@@ -25,9 +25,9 @@ bash run_runpod.sh
 
 Generate a fresh Vision key with `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`. Replace `my-business` when your organization differs. To use multiple dashboard origins, separate them with commas. Run the launcher in your Pod supervisor or a persistent terminal session such as `tmux`.
 
-The launcher reuses the Pod's PyTorch installation and caches the virtual environment on `/workspace`. The first inference run may download YOLOv8 weights. You can set `VISION_MODEL_PATH` to an absolute path on the Pod to use existing compatible weights. The default class filters use COCO class IDs.
+The launcher reuses the Pod's PyTorch installation and caches the virtual environment on `/workspace`. Before the API starts, it downloads and verifies `yolo26m.pt` and `yolo26s-pose.pt` in the persistent weights directory. Later launches reuse those files. Set `VISION_MODEL_PATH` to an absolute path with a distinct filename for a custom compatible detector. Class filters expect COCO class IDs.
 
-The compressed RTSP validation used `yolo26m.pt` for objects and `yolo26s-pose.pt` for wrists. To reproduce that setup, point `VISION_MODEL_PATH` to the downloaded `yolo26m.pt` and set `VISION_POSE_WEIGHTS_DIR` to the directory containing `yolo26s-pose.pt` before launching.
+The default pair matches the previous compressed RTSP setup. Set `VISION_POSE_MODEL=yolo26m-pose.pt` before starting to try the larger, slower model. Set `VISION_POSE_WEIGHTS_DIR` to override the pose cache location. The bundled temporal model runs inside Vision using existing pose observations.
 
 Use your Pod's connection URL for port 8000. For example, if the Pod ID is `abc123`, the Vision API base URL is `https://abc123-8000.proxy.runpod.net`. Port 8888 serves JupyterLab. Check the Vision API and its database using the public readiness probe.
 

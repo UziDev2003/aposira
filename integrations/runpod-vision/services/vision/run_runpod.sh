@@ -15,6 +15,9 @@ unset VISION_FRONTEND_DIR
 export AUTH_ENABLED=true VISION_ALLOW_LOCAL_FILES=false
 export AUTO_CREATE_SCHEMA="${AUTO_CREATE_SCHEMA:-true}"
 export VISION_DEVICE="${VISION_DEVICE:-cuda}"
+export VISION_MODEL_PATH="${VISION_MODEL_PATH:-$data_dir/weights/yolo26m.pt}"
+export VISION_POSE_WEIGHTS_DIR="${VISION_POSE_WEIGHTS_DIR:-$data_dir/weights}"
+export VISION_POSE_MODEL="${VISION_POSE_MODEL:-yolo26s-pose.pt}"
 export DATABASE_URL="${DATABASE_URL:-sqlite:///$data_dir/vision.db}"
 export PYTHONPATH="$service_dir:$project_dir"
 export PYTHONUNBUFFERED=1
@@ -24,6 +27,7 @@ export VISION_SNAPSHOT_DIR="${VISION_SNAPSHOT_DIR:-$data_dir/snapshots}"
 export OPENCV_FFMPEG_CAPTURE_OPTIONS="${OPENCV_FFMPEG_CAPTURE_OPTIONS:-rtsp_transport;tcp}"
 
 mkdir -p "$data_dir" "$YOLO_CONFIG_DIR" "$VISION_UPLOAD_DIR" "$VISION_SNAPSHOT_DIR"
+mkdir -p "$data_dir/weights" "$VISION_POSE_WEIGHTS_DIR"
 cd "$service_dir"
 
 # Reuse the CUDA image's PyTorch packages instead of downloading a new runtime.
@@ -56,6 +60,7 @@ if [[ "${APOSIRA_INSTALL:-1}" != 0 && "$(cat "$stamp" 2>/dev/null || true)" != "
     printf '%s\n' "$signature" > "$stamp"
 fi
 
+"$python_vision" tools/prepare_weights.py
 "$python_vision" - <<'PY'
 import cv2
 import torchvision

@@ -9,7 +9,7 @@
 #
 # Inference on CPU works but is markedly slower than on a GPU.
 
-ultralytics>=8,<9
+ultralytics>=8.4.80,<9
 supervision>=0.25,<1
 opencv-python-headless>=4.8,<5
 mediapipe>=0.10

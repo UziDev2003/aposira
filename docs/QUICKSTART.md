@@ -31,6 +31,8 @@ The Commerce, Forecasting and Vision services own their respective databases. Th
 
 ## 2. Connect Store Vision and get a preview
 
+To demonstrate the motion model without connecting a camera, expand **Motion examples · PoseLift**. Select a public sequence and drag the slider to compare the green score with the amber event labels. **Jump to peak** finds the highest-scoring frame. These examples never create live alerts. [How to interpret the results](VISION-EVALUATION.md)
+
 1. Open **Store Vision**. Enter the RunPod port **8000** HTTPS base URL, such as `https://YOUR_POD_ID-8000.proxy.runpod.net`, and the Vision API key shared by your administrator. Use the base URL on its own. Click **Connect**.
 2. For a file, choose **Uploaded video**, set a **Camera ID**, and select a video up to **50 MiB**. Click **Start monitoring**. The upload is analyzed once and you can watch results while processing continues.
 3. For a camera, choose **RTSP camera**, enter the **Camera ID** and the RTSP URL that the Pod can reach, and click **Start monitoring**. This run continues until you click **Stop run** or the stream ends.

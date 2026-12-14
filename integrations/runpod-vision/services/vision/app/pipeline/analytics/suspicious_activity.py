@@ -1155,16 +1155,21 @@ class SuspiciousActivityDetector:
                         self.concealment.config.cooldown_seconds,
                     ):
                         continue
+                    detail = ("hand moved toward a bag while the bag was briefly obscured"
+                              if transfer.recovered else f"hand moved from a shelf into the {transfer.target} area")
                     activities.append(SuspiciousActivity(
                         activity_id=f"{camera_id}_concealment_motion_{person.track_id}_{int(ts * 1000)}",
                         activity_type=ActivityType.POSSIBLE_CONCEALMENT,
                         severity=Severity.MEDIUM, confidence=confidence, track_id=person.track_id,
                         zone_id=transfer.shelf, zone_name=zones[transfer.shelf].name,
                         camera_id=camera_id, timestamp=ts,
-                        message=f"Possible concealment: hand moved from a shelf into the {transfer.target} area. Review the video.",
+                        message=f"Possible concealment: {detail}. Review the video.",
                         evidence={"evidence_type": "shelf_to_body_motion", "target": transfer.target,
                                   "item_visually_tracked": False, "hand": "left" if wrist_id == 9 else "right",
                                   "shelf_observations": transfer.samples,
+                                  "motion_model": "aposira-poselift-v1" if transfer.motion_score is not None else None,
+                                  "motion_score": transfer.motion_score,
+                                  "bag_gap_recovered": transfer.recovered,
                                   "contact_observations": (transfer.bag_samples if transfer.target == "bag"
                                                            else transfer.contact_samples),
                                   "hand_occluded": transfer.occluded, "wrist_visibility_dropped": transfer.visibility_dropped,
