@@ -59,6 +59,19 @@ async def lifespan(app):
         logger.info("OpenCV is available")
     except Exception as exc:
         logger.warning("OpenCV is not installed: %s. Processing runs will fail.", exc)
+    if os.getenv("VISION_BATCH_INFERENCE") == "1" and settings.vision_device.startswith("cuda"):
+        try:
+            import numpy as np
+            from app.pipeline.detector.shared_model import load_model
+
+            pose = Path(os.getenv("VISION_POSE_WEIGHTS_DIR") or ".") / os.getenv("VISION_POSE_MODEL", "yolo26s-pose.pt")
+            for weights, size in ((settings.vision_model_path, 640), (str(pose), 416)):
+                if weights and Path(weights).is_file():
+                    model = load_model(str(weights), settings.vision_device)
+                    model.predict(np.zeros((size, size, 3), dtype=np.uint8), imgsz=size,
+                                  device=settings.vision_device, verbose=False)
+        except Exception as exc:
+            logger.warning("GPU warmup failed. Will retry at run start: %s", exc)
     yield
 
 

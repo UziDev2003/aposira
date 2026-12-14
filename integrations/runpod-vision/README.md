@@ -55,6 +55,8 @@ Choose up to four videos at once, each up to 50 MiB. With camera ID `aisle`, the
 
 For a single-host local SQLite file, the RunPod launcher enables write-ahead logging on recognized local filesystems. Set `VISION_SQLITE_WAL=0` on network storage and use PostgreSQL for concurrent workloads there.
 
+On CUDA the RunPod launcher warms the configured models once and combines compatible requests from concurrent feeds. Only inference weights and prediction work are shared. Set `VISION_BATCH_INFERENCE=0` to use independent predictors.
+
 The launcher uses a 200 ms FFmpeg analysis budget and a 32 KiB probe to reduce startup delay when several RTSP cameras connect together. A camera can still take longer to send its first keyframe. For cameras that need a longer probe, set `OPENCV_FFMPEG_CAPTURE_OPTIONS='rtsp_transport;tcp'` before starting Vision.
 
 ### Interpret the evidence

@@ -16,7 +16,6 @@ import os
 import threading
 import time
 from collections import OrderedDict
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -28,32 +27,6 @@ from app.pipeline.alerts.run_store import RunStore
 from app.pipeline.stream.latest_capture import LatestCapture
 
 logger = logging.getLogger("aposira.vision.worker")
-
-# Multiple Python predictors launching small operations simultaneously
-# contend for the same CUDA device. Take turns in request order. Capture,
-# JPEG publication, alert evaluation and database writes stay independent.
-_gpu_turn = threading.Condition()
-_gpu_next = 0
-_gpu_serving = 0
-
-
-@contextmanager
-def inference_turn(device):
-    global _gpu_next, _gpu_serving
-    if not str(device).startswith("cuda"):
-        yield
-        return
-    with _gpu_turn:
-        ticket = _gpu_next
-        _gpu_next += 1
-        _gpu_turn.wait_for(lambda: ticket == _gpu_serving)
-    try:
-        yield
-    finally:
-        with _gpu_turn:
-            _gpu_serving += 1
-            _gpu_turn.notify_all()
-
 
 #: Where the bundled YAML configuration lives.
 CONFIG_DIR = Path(__file__).resolve().parent / "config"
@@ -260,7 +233,7 @@ class VisionWorker:
             thread.start()
         return run_id
 
-    # â”€â”€ The processing loop â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    # ── The processing loop ─────────────────────────────────────────────────
 
     def _run(
         self,
@@ -382,36 +355,32 @@ class VisionWorker:
                     timestamp = video_epoch + (source_frame - 1) / fps
                 frame_count += 1
 
-                model_errors = []
-                with inference_turn(getattr(detector, "device", "cpu")):
-                    if detect_for_tracking is not None:
-                        detections, uncertain_bags = detect_for_tracking(frame, classes=class_ids)
-                    else:
-                        detections, uncertain_bags = detector.detect(frame, classes=class_ids), []
-                    tracking_result = tracker.update(frame, [item for item in detections if item.class_id == 0], timestamp)
-                    if detect_shelf_items and shelf_zones and sus_detector is not None:
-                        detections = detect_shelf_items(frame, tracking_result.tracks, shelf_zones, class_ids, detections)
-                    wrist_observations = None
-                    zoom_items = []
-                    if sus_detector is not None and retail_pose is not None:
-                        try:
-                            wrist_observations = retail_pose.sample(frame, tracking_result.tracks, shelf_zones, timestamp)
-                        except Exception as exc:
-                            model_errors.append(("concealment_pose", str(exc)))
-                    if wrist_observations and hand_products:
-                        try:
-                            zoom_items = hand_products(frame, tracking_result.tracks, wrist_observations,
-                                                       class_ids, detections)
-                        except Exception as exc:
-                            model_errors.append(("hand_products", str(exc)))
-                for stage, message in model_errors:
-                    report(stage, message)
+                if detect_for_tracking is not None:
+                    detections, uncertain_bags = detect_for_tracking(frame, classes=class_ids)
+                else:
+                    detections, uncertain_bags = detector.detect(frame, classes=class_ids), []
+                tracking_result = tracker.update(frame, [item for item in detections if item.class_id == 0], timestamp)
+                if detect_shelf_items and shelf_zones and sus_detector is not None:
+                    detections = detect_shelf_items(frame, tracking_result.tracks, shelf_zones, class_ids, detections)
                 zone_analytics.update(tracking_result.tracks, timestamp)
                 height, width = frame.shape[:2]
                 heatmap.update(tracking_result.tracks, timestamp, frame_size=(width, height))
 
                 activities: list = []
                 if sus_detector is not None:
+                    wrist_observations = None
+                    zoom_items = []
+                    if retail_pose is not None:
+                        try:
+                            wrist_observations = retail_pose.sample(frame, tracking_result.tracks, shelf_zones, timestamp)
+                        except Exception as exc:
+                            report("concealment_pose", str(exc))
+                    if wrist_observations and hand_products:
+                        try:
+                            zoom_items = hand_products(frame, tracking_result.tracks, wrist_observations,
+                                                       class_ids, detections)
+                        except Exception as exc:
+                            report("hand_products", str(exc))
                     try:
                         activities = sus_detector.detect(
                             tracks=tracking_result.tracks,

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from ultralytics import YOLO
+from .shared_model import load_model
 from app.pipeline.analytics.concealment_motion import BAG_CLASSES
 
 
@@ -68,12 +68,7 @@ class YOLODetector:
         self.inference_times: deque[float] = deque(maxlen=120)
         self.frame_count = 0
 
-        if model_path:
-            self.model = YOLO(model_path)
-        else:
-            self.model = YOLO(f"yolov8{model_size}.pt")
-
-        self.model.to(device)
+        self.model = load_model(model_path or f"yolov8{model_size}.pt", device)
         self.class_names = self.model.names
 
     def detect(self, frame: np.ndarray, classes: Optional[List[int]] = None) -> List[Detection]:

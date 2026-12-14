@@ -368,26 +368,3 @@ def test_live_api_requires_an_organization_key_when_auth_is_enabled(client, monk
             assert client.get(url, headers={**valid, "X-Organization-Id": "other"}).status_code == 403
         finally:
             get_settings.cache_clear()
-
-
-def test_cuda_turns_release_on_failure_and_do_not_block_cpu():
-    from concurrent.futures import ThreadPoolExecutor
-    from app.worker import inference_turn
-
-    waiting, entered = Event(), Event()
-
-    def run_camera():
-        waiting.set()
-        with inference_turn("cuda:0"):
-            entered.set()
-
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        with pytest.raises(RuntimeError, match="inference error"):
-            with inference_turn("cuda"):
-                next_camera = pool.submit(run_camera)
-                assert waiting.wait(2)
-                with inference_turn("cpu"):
-                    assert not entered.wait(0.05)
-                raise RuntimeError("inference error")
-        next_camera.result(timeout=2)
-    assert entered.is_set()

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from ultralytics import YOLO
+from .shared_model import load_model
 
 
 class RetailPose:
@@ -14,7 +14,8 @@ class RetailPose:
         model_name = os.getenv("VISION_POSE_MODEL") or "yolo26s-pose.pt"
         if model_name not in ("yolo26s-pose.pt", "yolo26m-pose.pt"):
             raise ValueError("Choose yolo26s-pose.pt or yolo26m-pose.pt for VISION_POSE_MODEL")
-        self._model = YOLO(str(Path(weights_directory) / model_name) if weights_directory else model_name)
+        weights = str(Path(weights_directory) / model_name) if weights_directory else model_name
+        self._model = load_model(weights, device)
         self._device = device
         self._last_sample = float("-inf")
 
