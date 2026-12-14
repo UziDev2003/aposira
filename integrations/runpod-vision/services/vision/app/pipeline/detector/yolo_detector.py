@@ -4,6 +4,7 @@ YOLOv8 Human Detector Module
 Provides fast and accurate person detection using Ultralytics YOLOv8.
 """
 
+import os
 import time
 from collections import deque
 from typing import List, Dict, Any, Optional, Tuple
@@ -96,9 +97,12 @@ class YOLODetector:
         self.frame_count += 1
         return self._parse_result(results[0]) if results else []
 
-    def _predict(self, frames, classes, max_det=100, confidence=None):
-        return self.model(frames, conf=self.confidence_threshold if confidence is None else confidence, iou=self.iou_threshold,
-                          classes=classes, verbose=False, device=self.device, max_det=max_det)
+    def _predict(self, frames, classes, max_det=100, confidence=None, crop_size=None):
+        # Explicitly restore full-frame resolution after a smaller crop batch.
+        size = crop_size if crop_size and os.getenv("VISION_COMPACT_CROPS") == "1" else 640
+        return self.model(frames, conf=self.confidence_threshold if confidence is None else confidence,
+                          iou=self.iou_threshold, classes=classes, verbose=False, device=self.device,
+                          max_det=max_det, imgsz=size)
 
     def _parse_result(self, result, left=0, top=0) -> List[Detection]:
         if result.boxes is None:
@@ -140,7 +144,7 @@ class YOLODetector:
                 break
         if not crops:
             return detections
-        results = self._predict([crop for crop, _, _ in crops], object_classes, max_det=24)
+        results = self._predict([crop for crop, _, _ in crops], object_classes, max_det=24, crop_size=448)
         combined = list(detections)
         for result, (_, left, top) in zip(results, crops):
             for item in self._parse_result(result, left, top):
@@ -168,7 +172,7 @@ class YOLODetector:
                     crops.append((crop, left, top, x, y, radius))
         if not crops or not products:
             return []
-        results = self._predict([c[0] for c in crops], products, max_det=8,
+        results = self._predict([c[0] for c in crops], products, max_det=8, crop_size=320,
                                 confidence=max(0.55, self.confidence_threshold))
         found = []
         for result, (_, left, top, x, y, radius) in zip(results, crops):

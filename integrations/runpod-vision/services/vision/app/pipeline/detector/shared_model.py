@@ -19,6 +19,9 @@ class SharedModel:
         images = images if isinstance(images, list) else [images]
         if not images:
             return []
+        # Configure precision before the first prediction, including warmup.
+        if os.getenv("VISION_CUDA_FP16") == "1":
+            options["half"] = True
         result = Future()
         with self.queue_lock:
             self.pending.append((images, options, result, time.monotonic()))

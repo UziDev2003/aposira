@@ -12,7 +12,7 @@ class Fake:
     def __init__(self):
         self.calls = []
 
-    def predict(self, frames, conf):
+    def predict(self, frames, conf, **kwargs):
         self.calls.append((frames, conf))
         if conf == 0:
             raise RuntimeError("failed inference")
@@ -44,3 +44,32 @@ def test_model_recovers_after_error(value):
     with pytest.raises(RuntimeError):
         model(1, conf=value)
     assert model(2, conf=.7) == [(2, .7)]
+
+
+def test_fp16_is_applied_at_warmup_and_later_requests(monkeypatch):
+    from types import SimpleNamespace
+    calls = []
+
+    def predict(frames, **options):
+        calls.append(options)
+        return frames
+
+    monkeypatch.setenv("VISION_CUDA_FP16", "1")
+    model = SharedModel(SimpleNamespace(names={}, predict=predict), wait=0)
+    assert model.predict(1, imgsz=640) == [1]
+    assert model([2], imgsz=416) == [2]
+    assert calls == [dict(half=True, imgsz=640), dict(half=True, imgsz=416)]
+
+
+def test_crop_size_does_not_leak_to_whole_frame(monkeypatch):
+    from app.pipeline.detector.yolo_detector import YOLODetector
+    detector = YOLODetector.__new__(YOLODetector)
+    detector.model = lambda frames, **kwargs: kwargs["imgsz"]
+    detector.device = "cuda"
+    detector.confidence_threshold = detector.iou_threshold = .5
+    monkeypatch.setenv("VISION_COMPACT_CROPS", "1")
+    assert detector._predict([], [], crop_size=320) == 320
+    assert detector._predict([], [], crop_size=448) == 448
+    assert detector._predict([], []) == 640
+    monkeypatch.delenv("VISION_COMPACT_CROPS")
+    assert detector._predict([], [], crop_size=320) == 640
