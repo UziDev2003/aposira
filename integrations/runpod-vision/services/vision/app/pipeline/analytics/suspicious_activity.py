@@ -1161,7 +1161,10 @@ class SuspiciousActivityDetector:
                         track_id=person.track_id, zone_id=evidence["shelf_zone"],
                         zone_name=zones[evidence["shelf_zone"]].name, camera_id=camera_id, timestamp=ts,
                         message=(f"Tracked {evidence['item_class']} crossed the bag outline and disappeared. Review the video."
-                                 if crossing else "A matching color patch moved from the shelf to the bag opening "
+                                 if crossing else
+                                 f"Tracked {evidence['item_class']} progressively disappeared at the bag rim. "
+                                 "Review possible item entry." if kind == "item_occlusion_at_rim" else
+                                 "A matching color patch moved from the shelf to the bag opening "
                                  "and disappeared as the hand withdrew. Check the video for a possible transfer."),
                         evidence=evidence, rule_violations=[f"possible_concealment:{kind}"],
                     ))

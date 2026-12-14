@@ -11,6 +11,7 @@ from math import dist
 import numpy as np
 
 from .package_trail import PackageTrail
+from .rim_occlusion import RimOcclusion
 from .concealment_motion import BAG_CLASSES, ConcealmentMotion
 
 
@@ -49,6 +50,7 @@ class ItemTransfer:
     def __init__(self):
         self.pending = {}
         self.packages = PackageTrail()
+        self.rim = RimOcclusion()
 
     def update(self, tracks, shelves, objects, poses, frame, now, camera):
         self.pending = {k: p for k, p in self.pending.items()
@@ -73,6 +75,7 @@ class ItemTransfer:
             for side in (9, 10):
                 if pose[side][2] >= 0.5:
                     hands.append((person, side, pose[side][:2], max(6, 0.14 * height)))
+        yield from self.rim.update(hands, shelves, bags, products, now, camera)
         yield from self.packages.update(frame, hands, shelves, bags, now, camera)
         for person, side, wrist, reach in hands:
             key = camera, person.track_id, side

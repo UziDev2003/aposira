@@ -294,6 +294,7 @@ export function LiveVision({ organization, branch, notify }: {
     acknowledgeLocally.current, (newest, announce) => {
           setEvents(previous => [...newest, ...previous].slice(0, 200));
           const review = newest.find(event => !event.acknowledged_at && event.evidence?.evidence_type === 'item_bag_crossing')
+            ?? newest.find(event => !event.acknowledged_at && event.evidence?.evidence_type === 'item_occlusion_at_rim')
             ?? newest.find(event => !event.acknowledged_at && event.evidence?.evidence_type === 'package_at_rim')
             ?? newest.find(event => !event.acknowledged_at &&
               ['possible_concealment', 'possible_unpaid_exit'].includes(event.alert_type));
@@ -631,6 +632,9 @@ export function LiveVision({ organization, branch, notify }: {
           <p>{event.message}</p>
           {event.evidence?.evidence_type === 'shelf_to_body_motion' && <p className="helper">
             {event.evidence.bag_gap_recovered ? 'Bag seen before and after a gap' : 'Hand movement'} · {event.evidence.contact_observations} wrist observations. Item unverified.
+          </p>}
+          {event.evidence?.evidence_type === 'item_occlusion_at_rim' && <p className="helper">
+            {event.evidence.item_class} · {event.evidence.observed_frames} observations near the rim. Check for occlusion by the hand or another object.
           </p>}
           {event.evidence?.evidence_type === 'package_at_rim' && <p className="helper">
             Color patch · {event.evidence.observed_frames} observations · {event.evidence.entry_observations} near the rim. Item identity and entry unverified.
