@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import struct
 import time
-from threading import Event
+from threading import Event, Semaphore
 from types import SimpleNamespace
 
 import pytest
@@ -51,6 +51,9 @@ def test_concealment_is_visible_before_the_upload_finishes(client, monkeypatch, 
     from tests.fixtures.synthetic_tracks import make_stationary
 
     paused, release, closed = Event(), Event(), Event()
+    # The scripted detections depend on observing each successive frame.
+    # Pace this fixture explicitly on loaded hosts. A separate test exercises drops.
+    consumed = Semaphore(0)
     frame = np.zeros((128, 192, 3), dtype=np.uint8)
     suspicious = SuspiciousActivityDetector.from_config_path(
         str(worker_module.CONFIG_DIR / "suspicious_activity.yaml"),
@@ -67,6 +70,8 @@ def test_concealment_is_visible_before_the_upload_finishes(client, monkeypatch, 
             return 10 if property_id == cv2.CAP_PROP_FPS else 24
 
         def read(self):
+            if 0 < self.position < 20:
+                assert consumed.acquire(timeout=4), "Worker missed scripted input"
             self.position += 1
             if self.position == 20:
                 paused.set()
@@ -82,6 +87,7 @@ def test_concealment_is_visible_before_the_upload_finishes(client, monkeypatch, 
         def detect(self, _frame, classes):
             assert {0, 24, 39} <= set(classes)
             self.frames += 1
+            consumed.release()
             person = SimpleNamespace(class_id=0, bbox=(60, 20, 100, 100))
             other_bottle = SimpleNamespace(class_id=39, class_name="bottle", confidence=0.9,
                                            center=(36, 58), bbox=(33, 54, 39, 62))
@@ -144,6 +150,8 @@ def test_concealment_is_visible_before_the_upload_finishes(client, monkeypatch, 
                 pytest.fail(f"No alert while decoder was paused: {feed}")
             time.sleep(.05)
         assert feed["run"]["status"] == "running"
+        assert feed["run"]["analysis_fps"] > 0
+        assert 0 < feed["run"]["analyzed_frames"] <= 19
         assert feed["preview_size"] == {"width": 192, "height": 128}
         alerts = [item for item in feed["events"] if item["alert_type"] == "possible_concealment"]
         assert len(alerts) == 1, feed
@@ -360,3 +368,26 @@ def test_live_api_requires_an_organization_key_when_auth_is_enabled(client, monk
             assert client.get(url, headers={**valid, "X-Organization-Id": "other"}).status_code == 403
         finally:
             get_settings.cache_clear()
+
+
+def test_cuda_turns_release_on_failure_and_do_not_block_cpu():
+    from concurrent.futures import ThreadPoolExecutor
+    from app.worker import inference_turn
+
+    waiting, entered = Event(), Event()
+
+    def run_camera():
+        waiting.set()
+        with inference_turn("cuda:0"):
+            entered.set()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with pytest.raises(RuntimeError, match="inference error"):
+            with inference_turn("cuda"):
+                next_camera = pool.submit(run_camera)
+                assert waiting.wait(2)
+                with inference_turn("cpu"):
+                    assert not entered.wait(0.05)
+                raise RuntimeError("inference error")
+        next_camera.result(timeout=2)
+    assert entered.is_set()

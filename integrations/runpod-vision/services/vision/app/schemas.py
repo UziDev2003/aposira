@@ -111,6 +111,8 @@ class RunOut(BaseModel):
     status: str
     frame: int
     total: int
+    analysis_fps: Optional[float] = None
+    analyzed_frames: Optional[int] = None
     started_at: Optional[str] = None
     updated_at: Optional[str] = None
     error: str = ""

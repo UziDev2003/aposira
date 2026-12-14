@@ -5,7 +5,7 @@ import './vision.css';
 import { MotionExamples } from './MotionExamples';
 import { PreviewBuffer } from './previewBuffer';
 
-type Run = { id: string; camera_id: string; status: string; frame: number; total: number; error: string };
+type Run = { id: string; camera_id: string; status: string; frame: number; total: number; analysis_fps?: number | null; analyzed_frames?: number | null; error: string };
 type VisionEvent = {
   alert_id: string; alert_type: string; severity: string; message: string; timestamp: number;
   metadata?: { frame_number?: number }; acknowledged_at?: number | null;
@@ -224,6 +224,9 @@ function Tile({run, selected, open, hide, stop, monitor, message}: TileProps & {
     <button className="wall-frame" type="button" onClick={open} aria-label={'Inspect ' + run.camera_id}>
       {monitor.preview ? <img src={monitor.preview} alt={run.camera_id + ' live preview'}/> : 'Waiting for preview'}
     </button>
+    {current.analysis_fps != null && <p className="helper" title="Average frames analyzed per second. Video playback runs independently.">
+      Detector · {current.analysis_fps.toFixed(1)} fps · {current.analyzed_frames ?? 0} frames analyzed
+    </p>}
     {(monitor.pollError || current.error) && <p className="vision-error">{monitor.pollError || current.error}</p>}
     {message && <p role="alert" className="wall-alert">{message}</p>}
     <div className="vision-panel-header">

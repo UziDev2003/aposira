@@ -187,6 +187,8 @@ def get_run(
         status=run.status,
         frame=run.frame,
         total=run.total,
+        analysis_fps=(run.summary or {}).get("fps"),
+        analyzed_frames=(run.summary or {}).get("frames"),
         started_at=run.started_at.isoformat() if run.started_at else None,
         updated_at=run.updated_at.isoformat() if run.updated_at else None,
         error=run.error or "",
