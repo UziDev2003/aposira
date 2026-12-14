@@ -6,6 +6,7 @@
 - [Watch the APOSIRA walkthrough](docs/media/aposira-walkthrough.mp4) demonstrates the workflow with sample data. [Captions](docs/media/aposira-walkthrough.vtt)
 - [Deploy APOSIRA](docs/DEPLOYMENT.md) with the React dashboard and CPU backends on Railway and the Vision API on RunPod.
 - [Deploy the Vision API on RunPod](integrations/runpod-vision/README.md).
+- [Operate multiple cameras and review alerts](integrations/runpod-vision/docs/OPERATIONS.md) or [read the Vision test results](integrations/runpod-vision/docs/APOSIRA-Vision-results.md).
 
 ## Local Streamlit workspace
 

@@ -1,5 +1,7 @@
 # APOSIRA Store Vision on RunPod
 
+[Operator guide](docs/OPERATIONS.md) · [Camera benchmark and false positives](docs/APOSIRA-Vision-results.md) · [Browser preview measurements](docs/PREVIEW.md)
+
 [Dashboard quick start and video](../../docs/QUICKSTART.md) · [Full deployment guide](../../docs/DEPLOYMENT.md)
 
 RunPod runs the Vision API and inference worker. The separately hosted dashboard connects to it when an operator opens **Store Vision**. The dashboard, Commerce and Forecasting run independently on CPU hosting. Vision stores its run history, zone definitions, heatmaps, alerts and acknowledgements in its own database.
