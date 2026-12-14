@@ -47,6 +47,6 @@ export const MotionExamples = memo(function MotionExamples() {
     <p>The score ranks movement for review. It cannot establish theft or trigger an alert on its own. Zero includes frames with insufficient observations.</p>
     <p>For each example, APOSIRA trained on other cameras and scored the current and preceding poses. Try normal sequence 03_0247 to see a high score without a labeled event.</p>
     <p>Across {report.frames.toLocaleString('en-US')} frames, the motion model achieved {method.auroc.toFixed(3)} AUROC and {method.ap.toFixed(3)} average precision. These measure frame ranking only.</p>
-    <small>Adapted from <a href="https://github.com/TeCSAR-UNCC/PoseLift" target="_blank" rel="noreferrer">PoseLift by Rashvand et al.</a> · <a href="/PoseLift-LICENSE.txt">License</a></small>
+    <small>Adapted from <a href="https://github.com/TeCSAR-UNCC/PoseLift" target="_blank" rel="noreferrer">PoseLift by Rashvand et al.</a> · <a href="./PoseLift-LICENSE.txt">License</a></small>
   </details>;
 });

@@ -254,7 +254,7 @@ function OtherCamera(props: TileProps & {connection: Connection; organization: s
 export function LiveVision({ organization, branch, notify }: {
   organization: string; branch: string; notify: (message: string) => void;
 }) {
-  const [url, setUrl] = useState(() => localStorage.getItem('aposira.vision.url') ?? '');
+  const [url, setUrl] = useState(() => localStorage.getItem('aposira.vision.url') ?? import.meta.env.VITE_VISION_ORIGIN ?? '');
   const [key, setKey] = useState('');
   const [connection, setConnection] = useState<Connection | null>(null);
   const [mode, setMode] = useState<'upload' | 'rtsp'>('upload');
