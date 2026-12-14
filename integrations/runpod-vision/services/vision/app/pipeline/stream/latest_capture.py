@@ -26,10 +26,15 @@ class LatestCapture:
         upload = capture is not None
         try:
             if not upload:
-                capture = cv2.VideoCapture(source, cv2.CAP_FFMPEG, [
+                params = [
                     cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 6000,
                     cv2.CAP_PROP_READ_TIMEOUT_MSEC, 6000,
-                ])
+                ]
+                # Frame threading queues decoded pictures. At low camera rates
+                # even a short queue can hide a hand movement for seconds.
+                if hasattr(cv2, "CAP_PROP_N_THREADS"):
+                    params.extend([cv2.CAP_PROP_N_THREADS, 1])
+                capture = cv2.VideoCapture(source, cv2.CAP_FFMPEG, params)
             if not capture.isOpened():
                 raise RuntimeError("Could not open the RTSP camera from the Pod.")
             index = 0

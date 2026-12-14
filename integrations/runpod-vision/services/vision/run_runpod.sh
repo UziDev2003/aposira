@@ -28,7 +28,9 @@ case "$(stat -f -c %T "$data_dir" 2>/dev/null || true)" in
 esac
 export VISION_UPLOAD_DIR="${VISION_UPLOAD_DIR:-$data_dir/uploads}"
 export VISION_SNAPSHOT_DIR="${VISION_SNAPSHOT_DIR:-$data_dir/snapshots}"
-export OPENCV_FFMPEG_CAPTURE_OPTIONS="${OPENCV_FFMPEG_CAPTURE_OPTIONS:-rtsp_transport;tcp}"
+# FFmpeg probes can serialize across camera opens. Keep the initial probe
+# short so later cameras join before brief shelf interactions are over.
+export OPENCV_FFMPEG_CAPTURE_OPTIONS="${OPENCV_FFMPEG_CAPTURE_OPTIONS:-rtsp_transport;tcp|analyzeduration;200000|probesize;32768}"
 
 mkdir -p "$data_dir" "$YOLO_CONFIG_DIR" "$VISION_UPLOAD_DIR" "$VISION_SNAPSHOT_DIR"
 mkdir -p "$data_dir/weights" "$VISION_POSE_WEIGHTS_DIR"

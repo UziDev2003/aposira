@@ -200,7 +200,8 @@ def test_return_to_shelf_does_not_raise_concealment():
         assert detector.update([person], {"shelf": shelf}, [item], index / 10, cooldowns, CAMERA_ID) == []
 
 
-def test_latest_capture_discards_queued_frames():
+@pytest.mark.parametrize("thread_property", [True, False])
+def test_latest_capture_discards_queued_frames(thread_property):
     from app.pipeline.stream.latest_capture import LatestCapture
 
     release_burst, drained, finish, closed, preview_ready = (Event() for _ in range(5))
@@ -224,8 +225,16 @@ def test_latest_capture_discards_queued_frames():
         def release(self):
             closed.set()
 
-    cv2 = SimpleNamespace(VideoCapture=lambda *_: Camera(), CAP_FFMPEG=0,
+    opened = []
+
+    def open_camera(source, backend, params):
+        opened.append((source, backend, params))
+        return Camera()
+
+    cv2 = SimpleNamespace(VideoCapture=open_camera, CAP_FFMPEG=0,
                           CAP_PROP_OPEN_TIMEOUT_MSEC=1, CAP_PROP_READ_TIMEOUT_MSEC=2)
+    if thread_property:
+        cv2.CAP_PROP_N_THREADS = 3
     stop = Event()
     published = []
     def publish(index, _timestamp, _frame):
@@ -235,6 +244,8 @@ def test_latest_capture_discards_queued_frames():
     capture = LatestCapture(cv2, "rtsp://test", stop, publish)
     try:
         assert capture.next(0)[0] == 1
+        params = [1, 6000, 2, 6000] + ([3, 1] if thread_property else [])
+        assert opened == [("rtsp://test", 0, params)]
         assert preview_ready.wait(4) and published == [1]
         release_burst.set()
         assert drained.wait(4)
