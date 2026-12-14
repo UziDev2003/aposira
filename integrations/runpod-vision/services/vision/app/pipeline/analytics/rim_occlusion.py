@@ -17,6 +17,7 @@ class Entry:
     start: float
     seen: float
     observations: int = 1
+    last_hidden: float | None = None
     hidden: int = 0
     withdrew: int = 0
 
@@ -31,7 +32,11 @@ class RimOcclusion:
 
     def update(self, hands, shelves, bags, products, now, camera):
         self.reaches = {k: v for k, v in self.reaches.items() if now - v[0] < 4.0}
-        self.entries = {k: v for k, v in self.entries.items() if now - v.seen < 2 and now - v.start < 4}
+        # Some shoppers keep a hand inside the bag for several seconds.
+        # Extend the withdrawal window only with fresh, continuous bag evidence.
+        self.entries = {k: v for k, v in self.entries.items()
+                        if now - v.start < 5 and (now - v.seen < .6 if v.last_hidden is None
+                                                  else now - v.last_hidden < .6)}
         self.bags = {k: v for k, v in self.bags.items() if now - v[0] < .55}
         for person, side, wrist, reach in hands:
             key = camera, person.track_id, side
@@ -98,6 +103,7 @@ class RimOcclusion:
                 continue
             if not nearby:
                 continue
+            entry.last_hidden = now
             entry.hidden += 1
             outside = not (left <= wrist[0] <= right and top <= wrist[1] <= bottom)
             entry.withdrew = entry.withdrew + 1 if outside and dist(wrist, last.center) > reach else 0

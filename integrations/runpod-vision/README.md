@@ -47,9 +47,30 @@ Open **Store Vision**, enter the port 8000 HTTPS base URL and your Vision API ke
 
 ## 3. Review a video or live camera
 
+### Watch multiple feeds
+
+Choose up to four videos at once, each up to 50 MiB. With camera ID `aisle`, the upload list shows `aisle`, `aisle-2`, `aisle-3` and `aisle-4`. Check the mappings before starting. Use a consistent order to reuse camera-specific zones. To mix video and RTSP, start each additional RTSP URL under a different camera ID. Each source has its own worker and preview. One camera ID can have only one active run per organization and branch.
+
+**Inspect** selects the camera for the full alert list, heatmap and zone editor. **Hide** removes the tile while monitoring continues. Use **Recent runs** and **Show selected run on wall** to restore it. **Stop** ends only that job. **Connect** refreshes the active list after an external client adds cameras. The wall limit is a display limit. Each additional camera consumes GPU time and can lower detection sampling rates even when previews remain smooth.
+
+For a single-host local SQLite file, the RunPod launcher enables write-ahead logging on recognized local filesystems. Set `VISION_SQLITE_WAL=0` on network storage and use PostgreSQL for concurrent workloads there.
+
+### Interpret the evidence
+
+| Evidence | What the camera showed |
+|---|---|
+| `shelf_to_body_motion` | Wrist motion only. No merchandise was verified. |
+| `package_at_rim` | A distinctive patch moved with a hand from a display toward the rim and disappeared. Similar colors can be confused. |
+| `item_occlusion_at_rim` | A detected item became progressively obscured near the bag after a shelf reach. The detector may have missed the pickup. |
+| `item_bag_crossing` | A product was tracked from the shelf down across the bag outline and the hand withdrew without the visible item. |
+
+All four require review. A two-dimensional camera cannot establish intent, ownership or payment. Evaluate these levels separately with positive clips and ordinary shopping controls. Count each clip once at a given evidence level, even when multiple events fire.
+
+### Calibrate the camera
+
 1. Start a run to get a camera frame, then click **Draw a zone**. Place at least three points on the paused preview and save the named polygon. Draw **Shelf** regions around visible merchandise. For unpaid exit, also mark the checkout and entrance or exit. Camera-specific zones apply on the next run and supersede older branch-wide defaults for that camera.
 2. Choose **Uploaded video** and select a clip up to 50 MiB, or choose **RTSP camera** and enter a stream address reachable from the Pod. For a clip served as RTSP from your laptop, use a network route from the Pod to the laptop's RTSP server. The Pod's `localhost` refers to the Pod itself.
-3. Click **Start monitoring** and watch **Live preview**, **Live alerts** and **Run diagnostics**. Uploaded clips play through once, at the speed the worker can analyze them. RTSP jobs keep processing until stopped or until the camera stops delivering frames.
+3. Click **Start monitoring** and watch **Live preview**, **Live alerts** and **Run diagnostics**. Uploads play once on the media clock. The preview and detector run independently, so the detector can skip frames under load. RTSP jobs keep processing until stopped or until the camera stops delivering frames.
 4. For calibration, use a clip where a recognizable product moves from the shelf toward a bag or torso and disappears while the person stays visible. The rule waits for consecutive evidence before flagging the event. Compare with a clip showing ordinary handling and returning the item. Flags are review requests. Detector accuracy depends on the merchandise class, camera view and zone placement.
 5. Select **Heatmap** in **Live preview** to see where tracked people were detected during the run. The heatmap updates during processing and the database keeps the latest result. If a preview image is available, the dashboard overlays the cells on it. Otherwise it displays a standalone grid. See [heatmap and zone controls](../../docs/QUICKSTART.md#4-view-store-traffic-on-the-heatmap).
 6. Click **Acknowledge** after reviewing a flag. To reconnect after closing the dashboard, connect again and select the run under **Recent runs**. Alerts and run diagnostics persist. The running service keeps preview frames in memory.

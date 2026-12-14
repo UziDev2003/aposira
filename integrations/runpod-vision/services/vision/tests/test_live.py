@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import struct
+import time
 from threading import Event
 from types import SimpleNamespace
 
@@ -130,9 +131,18 @@ def test_concealment_is_visible_before_the_upload_finishes(client, monkeypatch, 
     path = f"/api/v1/runs/{run_id}"
     try:
         assert paused.wait(8), client.get(f"{path}/live", headers=SCOPE).text
-        live = client.get(f"{path}/live", headers=SCOPE)
-        assert live.status_code == 200, live.text
-        feed = live.json()
+        # The decoder pauses independently of the inference worker. Keep it
+        # paused while waiting for the alert from the first 19 frames.
+        deadline = time.monotonic() + 3
+        while True:
+            live = client.get(f"{path}/live", headers=SCOPE)
+            assert live.status_code == 200, live.text
+            feed = live.json()
+            if any(e["alert_type"] == "possible_concealment" for e in feed["events"]):
+                break
+            if time.monotonic() >= deadline:
+                pytest.fail(f"No alert while decoder was paused: {feed}")
+            time.sleep(.05)
         assert feed["run"]["status"] == "running"
         assert feed["preview_size"] == {"width": 192, "height": 128}
         alerts = [item for item in feed["events"] if item["alert_type"] == "possible_concealment"]
