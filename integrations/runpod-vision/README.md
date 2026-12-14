@@ -55,7 +55,9 @@ Choose up to four videos at once, each up to 50 MiB. With camera ID `aisle`, the
 
 For a single-host local SQLite file, the RunPod launcher enables write-ahead logging on recognized local filesystems. Set `VISION_SQLITE_WAL=0` on network storage and use PostgreSQL for concurrent workloads there.
 
-On CUDA the RunPod launcher warms the configured models once and combines compatible requests from concurrent feeds. Only inference weights and prediction work are shared. Set `VISION_BATCH_INFERENCE=0` to use independent predictors.
+By default each camera uses an independent predictor. Set `VISION_BATCH_INFERENCE=1` on CUDA to warm the configured models once and combine compatible requests. This can lower memory use but may reduce the rate of hand observations. The camera trackers remain independent. Set `VISION_CPU_THREADS` if you need to cap OpenMP and BLAS thread pools.
+
+In a small test with 640 × 480 staged footage, four previews could run at the source frame rate while detection missed the actions. Validate each camera count on your hardware with ordinary handling and known bag transfers before relying on alerts. Use a separate ID for every camera and verify its shelf calibration.
 
 For faster inference on supported GPUs, set `VISION_CUDA_FP16=1` with batching enabled. Set `VISION_COMPACT_CROPS=1` to evaluate wrist crops at 320 pixels and shopper crops at 448 pixels while keeping the full image pass at 640. Validate the tradeoff on your own cameras. Smaller crops and reduced precision can change detections. Set both values to `0` to restore full precision and full-size crops.
 

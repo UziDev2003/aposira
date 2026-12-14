@@ -21,11 +21,14 @@ export VISION_POSE_MODEL="${VISION_POSE_MODEL:-yolo26s-pose.pt}"
 export DATABASE_URL="${DATABASE_URL:-sqlite:///$data_dir/vision.db}"
 export PYTHONPATH="$service_dir:$project_dir"
 export PYTHONUNBUFFERED=1
-export VISION_BATCH_INFERENCE="${VISION_BATCH_INFERENCE:-1}"
-# Keep CPU pools bounded on shared hosts that report the full host CPU count.
-export OMP_NUM_THREADS="${VISION_CPU_THREADS:-1}"
-export OPENBLAS_NUM_THREADS="${VISION_CPU_THREADS:-1}"
-export MKL_NUM_THREADS="${VISION_CPU_THREADS:-1}"
+# Use one predictor per camera by default. Sharing is optional because
+# a busy GPU queue can drop the hand observations needed by transfer rules.
+export VISION_BATCH_INFERENCE="${VISION_BATCH_INFERENCE:-0}"
+if [[ -n "${VISION_CPU_THREADS:-}" ]]; then
+    export OMP_NUM_THREADS="$VISION_CPU_THREADS"
+    export OPENBLAS_NUM_THREADS="$VISION_CPU_THREADS"
+    export MKL_NUM_THREADS="$VISION_CPU_THREADS"
+fi
 export YOLO_CONFIG_DIR="${YOLO_CONFIG_DIR:-$data_dir/ultralytics}"
 # SQLite WAL requires a local filesystem with shared memory support.
 case "$(stat -f -c %T "$data_dir" 2>/dev/null || true)" in
